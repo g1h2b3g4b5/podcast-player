@@ -124,10 +124,12 @@ class Paras(HTMLParser):
         junk = tag in SKIP or bool(JUNK.search((a.get('class') or '') + ' ' + (a.get('id') or ''))) and tag in ('div', 'section', 'ul', 'p', 'span')
         if tag in BLOCK:
             self.flush()
-        self.stack.append((tag, junk, tag in ('article', 'main')))
+        # A <div role="article" aria-label="Article content"> (Not the Bee) is the post body too.
+        isart = tag in ('article', 'main') or (a.get('role') == 'article' and 'content' in ((a.get('class') or '') + ' ' + (a.get('aria-label') or '')).lower())
+        self.stack.append((tag, junk, isart))
         if junk:
             self.skip += 1
-        if tag in ('article', 'main'):
+        if isart:
             self.art += 1
 
     def handle_endtag(self, tag):
@@ -153,6 +155,10 @@ BOILER = re.compile(r'^(share( this)?|subscribe|sign up|read more|continue readi
                     r'thanks for reading|this post is for paid subscribers|listen to this (article|post)).{0,80}$|^the post .{1,200} appeared first on .{1,80}$', re.I)
 
 
+# Lines that mark the end of a post's body on the page (Not the Bee's video plug and next/previous links).
+END = re.compile(r'^(watch our latest video\W*|keep up with our latest videos\b.{0,60}|← previous|next →|trending articles)$', re.I)
+
+
 def clean(t):
     t = html.unescape(t)
     t = re.sub(r'https?://\S+', '', t)
@@ -161,7 +167,99 @@ def clean(t):
     return re.sub(r'\s+', ' ', t).strip()
 
 
+# ---------- Embedded tweets ----------
+# Not the Bee embeds tweets as <tweet-embed id="..."> with no text in the page; other blogs use X's
+# <blockquote class="twitter-tweet">. Both are replaced with the tweet read aloud: the quoted tweet first, then
+# "This was then quoted by ..., who said ...". Full text from api.fxtwitter.com (long posts included), falling back
+# to X's public embed data (cdn.syndication.twimg.com, cut at about 280 characters). No X login is needed.
+TWEET_TAG = re.compile(r'<tweet-embed\b[^>]*?\bid=["\']?(\d{6,})[^>]*>(?:\s*</tweet-embed>)?', re.I)
+TWEET_BQ = re.compile(r'<blockquote[^>]*class=["\'][^"\']*twitter-tweet[^"\']*["\'][^>]*>.*?</blockquote>', re.I | re.S)
+TWEET_ID = re.compile(r'(?:twitter|x)\.com/\w+/status(?:es)?/(\d{6,})', re.I)
+_tweets = {}
+
+
+def _say_name(n):
+    n = re.sub(r'[\U0001F000-\U0001FFFF☀-➿️‍]', '', n or '')   # emoji and flags
+    return re.sub(r'\s+', ' ', n).strip(' |·-') or 'someone'
+
+
+def _tweet_text(t):
+    t = re.sub(r'https?://t\.co/\S+', '', t or '')
+    t = re.sub(r'^\s*(@\w+\s+)+', '', t)          # the @names X puts at the start of a reply (hidden on X itself)
+    t = re.sub(r'(^|\s)@(\w+)', r'\1\2', t)
+    t = re.sub(r'[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F\u200D\u2B00-\u2BFF]', '', t)
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def _media_note(kinds):
+    if not kinds:
+        return ''
+    v, p = kinds.count('video'), kinds.count('photo') + kinds.count('gif')
+    parts = ([f'{v} videos' if v > 1 else 'a video'] if v else []) + ([f'{p} pictures' if p > 1 else 'a picture'] if p else [])
+    return ' It includes ' + ' and '.join(parts) + '.'
+
+
+def fetch_tweet(tid):
+    """{'name', 'text', 'media': [kinds], 'quote': same or None}, or None."""
+    if tid in _tweets:
+        return _tweets[tid]
+    out = None
+    try:
+        raw, _, _ = get('https://api.fxtwitter.com/status/' + tid, 1 << 20)
+        conv = lambda t: t and {'name': _say_name((t.get('author') or {}).get('name')), 'text': _tweet_text(t.get('text')),
+                               'media': [m.get('type', 'photo') for m in ((t.get('media') or {}).get('all') or [])],
+                               'quote': conv(t.get('quote')), 'reply': str(t.get('replying_to_status') or '')}
+        out = conv(json.loads(raw).get('tweet'))
+    except Exception:
+        pass
+    if not out or not out['text'] and not out['media']:
+        try:
+            raw, _, _ = get(f'https://cdn.syndication.twimg.com/tweet-result?id={tid}&lang=en&token=4', 1 << 20)
+            conv = lambda t: t and t.get('text') is not None and {'name': _say_name((t.get('user') or {}).get('name')), 'text': _tweet_text(t.get('text')),
+                                    'media': [m.get('type', 'photo') for m in (t.get('mediaDetails') or [])], 'quote': conv(t.get('quoted_tweet')), 'reply': str(t.get('in_reply_to_status_id_str') or '')}
+            out = conv(json.loads(raw)) or out
+        except Exception:
+            pass
+    _tweets[tid] = out
+    return out
+
+
+def tweet_paras(tid):
+    t = fetch_tweet(tid)
+    if not t:
+        return ['(An embedded post from X here could not be loaded.)']
+    chain = [t]
+    while chain[-1].get('quote') and len(chain) < 3:
+        chain.append(chain[-1]['quote'])
+    chain.reverse()
+    # A reply with nothing quoted: read the post it answers first (one level up), so "This you?" makes sense.
+    parent = fetch_tweet(t['reply']) if len(chain) == 1 and re.fullmatch(r'\d{6,}', t.get('reply') or '') else None
+    if parent and (parent['text'] or parent['media']):
+        return [f'Embedded post from X. To give context, here is the post being replied to, from {parent["name"]}: {parent["text"]}{_media_note(parent["media"])}',
+                f'{t["name"]} replied: {t["text"]}{_media_note(t["media"])}', 'End of the embedded post.']
+    if len(chain) == 1:
+        return [f'Embedded post from {t["name"]} on X: {t["text"]}{_media_note(t["media"])}']
+    out = [f'Embedded post from X. To give context, here is the post being quoted, from {chain[0]["name"]}: {chain[0]["text"]}{_media_note(chain[0]["media"])}']
+    for q in chain[1:]:
+        out.append(f'This was then quoted by {q["name"]}, who said: {q["text"]}{_media_note(q["media"])}')
+    out.append('End of the embedded post.')
+    return out
+
+
+def expand_tweets(markup):
+    if 'tweet' not in markup:
+        return markup
+    para = lambda ps: ''.join('<p>' + html.escape(x) + '</p>' for x in ps)
+    markup = TWEET_TAG.sub(lambda m: para(tweet_paras(m.group(1))), markup)
+
+    def bq(m):
+        ids = TWEET_ID.findall(m.group(0))
+        return para(tweet_paras(ids[-1])) if ids else m.group(0)
+    return TWEET_BQ.sub(bq, markup)
+
+
 def paragraphs(markup, want_article=False):
+    markup = expand_tweets(markup)
     p = Paras()
     try:
         p.feed(markup)
@@ -175,6 +273,8 @@ def paragraphs(markup, want_article=False):
     out = []
     for _, t in rows:
         t = clean(t)
+        if out and END.match(t):
+            break
         if len(t) < 2 or BOILER.match(t) or (out and t == out[-1]):
             continue
         out.append(t)
