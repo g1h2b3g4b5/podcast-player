@@ -16,7 +16,7 @@ A post "b-<hash>" has up to two documents in the deep collection, both in the us
 deep/b-<hash> is its summary; deep/bf-<hash> is its full text, paragraph by paragraph (full: 1). The audio
 publisher reads both aloud like any other summary (a/b-<hash>.mp3 and a/bf-<hash>.mp3).
 """
-import datetime as dt, email.utils, glob, hashlib, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import datetime as dt, email.utils, glob, hashlib, html, json, os, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
@@ -159,8 +159,17 @@ BOILER = re.compile(r'^(share( this)?|subscribe|sign up|read more|continue readi
 END = re.compile(r'^(watch our latest video\W*|keep up with our latest videos\b.{0,60}|← previous|next →|trending articles)$', re.I)
 
 
+# Letters and digits typed as look-alike symbols ("fancy bold" 𝗗𝗢 𝗡𝗢𝗧, circled Ⓐ, full-width Ａ). They show as styled
+# text but are separate characters the voice cannot read as words, so they are turned back into plain ones.
+FANCY = re.compile('[\U0001D400-\U0001D7FF\uFF01-\uFF5E\u2460-\u24FF\U0001F100-\U0001F1AD]')
+
+
+def plain(t):
+    return FANCY.sub(lambda m: unicodedata.normalize('NFKC', m.group(0)), t or '')
+
+
 def clean(t):
-    t = html.unescape(t)
+    t = plain(html.unescape(t))
     t = re.sub(r'https?://\S+', '', t)
     t = re.sub(r'\[\s*\d+\s*\]|\[(edit|citation needed)\]', '', t)
     t = t.replace(' ', ' ').replace('​', '')
@@ -179,14 +188,38 @@ _tweets = {}
 
 
 def _say_name(n):
-    n = re.sub(r'[\U0001F000-\U0001FFFF☀-➿️‍]', '', n or '')   # emoji and flags
+    n = re.sub(r'[\U0001F000-\U0001FFFF☀-➿️‍]', '', plain(n))   # emoji and flags
     return re.sub(r'\s+', ' ', n).strip(' |·-') or 'someone'
 
 
+# A line of a post that only plugs the account: subscribe, follow, newsletter, "... here: <link>", send us tips.
+PROMO = re.compile(r'\b(subscribe|follow (us|me)\b|newsletter|sign up|join (us|our|my)\b|send (them|it|tips?|us)\b|download (our|the) app|'
+                   r'donate|support (us|our|my)\b|link in (bio|profile)|turn on notifications)|\bhere\s*:?\s*(https?://\S+)?\s*$', re.I)
+LINK = re.compile(r'https?://\S+')
+TAGS_ONLY = re.compile(r'(\s*([@#]\w+|https?://\S+|h/t|via|cc:?|[^\w\s]))+\s*', re.I)
+
+
+def _drop_promo(t):
+    """Cut the plugs at the end of a post ("subscribe here: ...", "follow us on ...") and a closing line of only
+    @names, #tags and links. The cut starts at a plug line only when what follows is mostly plugs too and has no long
+    line, and the opening line is always kept, so the post's own words are not lost."""
+    lines = [x.strip() for x in t.split('\n') if x.strip()]
+    while len(lines) > 1 and TAGS_ONLY.fullmatch(lines[-1]):
+        lines.pop()
+    promo = [bool(PROMO.search(x)) for x in lines]
+    for i in range(1, len(lines)):
+        tail = range(i, len(lines))
+        if promo[i] and sum(promo[j] for j in tail) * 2 >= len(tail) and all(promo[j] or len(LINK.sub('', lines[j]).split()) <= 30 for j in tail):
+            lines = lines[:i]
+            break
+    return '\n'.join(lines)
+
+
 def _tweet_text(t):
-    t = re.sub(r'https?://t\.co/\S+', '', t or '')
+    t = _drop_promo(plain(t))
+    t = re.sub(r'https?://t\.co/\S+', '', t)
     t = re.sub(r'^\s*(@\w+\s+)+', '', t)          # the @names X puts at the start of a reply (hidden on X itself)
-    t = re.sub(r'(^|\s)@(\w+)', r'\1\2', t)
+    t = re.sub(r'(^|\s)@(\w+)', r'\1\2', LINK.sub('', t))
     t = re.sub(r'[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F\u200D\u2B00-\u2BFF]', '', t)
     return re.sub(r'\s+', ' ', t).strip()
 
