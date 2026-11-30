@@ -87,9 +87,35 @@ def card_of(t):
     return None
 
 
+LIST_ITEM = re.compile(r'^\s*(?:[-\u2013\u2014\u2022*\u25aa\u25e6\u00b7]|\d{1,3}[.)])\s+')
+LIST_KEEP, LIST_MIN = 3, 6   # a list of 6+ lines is read as its first 3 items plus a count
+
+
+def shorten_lists(raw):
+    """Bulleted or numbered lines get a full stop each (so the voice pauses); long lists keep only their first items."""
+    lines, out, i = (raw or '').split('\n'), [], 0
+    while i < len(lines):
+        if not LIST_ITEM.match(lines[i]):
+            out.append(lines[i]); i += 1
+            continue
+        j = i
+        while j < len(lines) and (LIST_ITEM.match(lines[j]) or not lines[j].strip()):
+            j += 1
+        items = [LIST_ITEM.sub('', x).strip().rstrip('.;,') + '.' for x in lines[i:j] if x.strip()]
+        if len(items) >= LIST_MIN:
+            items = items[:LIST_KEEP] + [f'And {len(items) - LIST_KEEP} more items in the list.']
+        out += items
+        i = j
+    return '\n'.join(out)
+
+
+MONEY = re.compile(r'\$(\d[\d,]*(?:\.\d+)?)\s?([KkMmBbTt])\b')
+MONEY_WORD = {'k': 'thousand', 'm': 'million', 'b': 'billion', 't': 'trillion'}
+
+
 def node(t):
     return {'id': str(t.get('id')), 'name': who(t), 'h': ((t.get('author') or {}).get('screen_name') or ''),
-            'text': lqart._tweet_text(t.get('text') or ''), 'media': media_of(t), 'card': card_of(t),
+            'text': lqart._tweet_text(shorten_lists(t.get('text') or '')), 'media': media_of(t), 'card': card_of(t),
             'reply': ((t.get('replying_to') or {}).get('status') if isinstance(t.get('replying_to'), dict) else None) or t.get('replying_to_status')}
 
 
@@ -245,7 +271,7 @@ def media_words(c, desc):
 
 
 def say(c, desc):
-    body = c['text'] or ''
+    body = MONEY.sub(lambda x: f'${x.group(1)} {MONEY_WORD[x.group(2).lower()]}', c['text'] or '')
     m = media_words(c, desc)
     return (body + (' ' if body and m else '') + m).strip() or '(no text)'
 
