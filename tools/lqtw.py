@@ -113,15 +113,25 @@ def chain_of(t):
     return ch
 
 
-def timeline(h, since, seen):
+partial = []
+
+
+def timeline(h, since, seen, pages=PAGES, cap=MAX_POSTS):
     posts, cursor = [], None
-    for _ in range(PAGES):
+    for _ in range(pages):
         url = f'{API}/2/profile/{h}/statuses?count=20' + (f'&cursor={urllib.request.quote(cursor)}' if cursor else '')
-        try:
-            d = jget(url)
-        except Exception:
+        d = None
+        for wait in (0, 20, 45):           # fxtwitter sometimes refuses for a while: wait and try again
+            time.sleep(wait)
+            try:
+                d = jget(url)
+                break
+            except Exception:
+                pass
+        if d is None:
             if not posts:
-                raise
+                raise RuntimeError('X timeline could not be read')
+            partial.append(h)
             break                         # a later page failed: keep what was read
         rs = d.get('results') or []
         if not rs:
@@ -138,10 +148,10 @@ def timeline(h, since, seen):
                 continue
             posts.append({'t': t, 'repost': not mine or bool(t.get('reposted_by'))})
         cursor = (d.get('cursor') or {}).get('bottom')
-        if old_own >= 2 or not cursor or len(posts) >= MAX_POSTS:
+        if old_own >= 2 or not cursor or len(posts) >= cap:
             break
         time.sleep(1)
-    return posts[:MAX_POSTS]
+    return posts[:cap]
 
 
 def fetch(D):
@@ -155,14 +165,35 @@ def fetch(D):
             continue
         last = lqart.pdate((feed.get('last') or {}).get(h.lower())) or NOW - dt.timedelta(hours=FIRST_HOURS)
         seen = set((feed.get('seen') or {}).get(h.lower()) or [])
+        top = int(a.get('top') or 0) if isinstance(a, dict) else 0
         try:
-            raw = timeline(h, last - dt.timedelta(hours=1), seen)
+            raw = timeline(h, last - dt.timedelta(hours=1), seen, *((12, 260) if top else ()))
         except Exception as e:
             errors[h] = str(e)[:140]
             continue
+        keep = None
+        if top:
+            # Busy accounts (Ryan, Nov 29: James Lindsay 10 a day, Cody Libolt 5): only the day's most-liked posts,
+            # about 70% his own posts (quote posts and thread posts count as his) and 30% reposts. A repost is ranked
+            # by the liked count of the post he reposted. Short of one kind, the other fills the places.
+            def ok(t):
+                r = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
+                return not (r and ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower() and (r.get('screen_name') or '').lower() != h.lower())
+            cand = [p for p in raw if ok(p['t'])]
+            likes = lambda p: int(p['t'].get('likes') or 0)
+            own = sorted([p for p in cand if not p['repost']], key=likes, reverse=True)
+            rps = sorted([p for p in cand if p['repost']], key=likes, reverse=True)
+            n_own = round(top * float(a.get('own', 0.7)))
+            n_own = min(len(own), max(n_own, top - len(rps)))
+            keep = {id(p) for p in own[:n_own] + rps[:top - n_own]}
+        quoted = {str((p['t'].get('quote') or {}).get('id')) for p in raw if p['t'].get('quote') and (keep is None or id(p) in keep)}
         items = []
         for p in reversed(raw):           # oldest first
+            if p['repost'] and not p['t'].get('quote') and str(p['t'].get('id')) in quoted:
+                continue                  # he reposted it and also quoted it: read it once, with his comment
             t = p['t']
+            if keep is not None and id(p) not in keep:
+                continue
             mine = ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower()
             rep = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
             if mine and rep and (rep.get('screen_name') or '').lower() != h.lower():
@@ -187,7 +218,9 @@ def fetch(D):
                         except Exception:
                             m['file'] = None
         name = (a.get('name') if isinstance(a, dict) else '') or (who(raw[0]['t']) if raw and not raw[0]['repost'] else h)
-        out[h] = {'name': name, 'items': items, 'all': [str(p['t'].get('id')) for p in raw]}
+        out[h] = {'name': name, 'items': items, 'all': [str(p['t'].get('id')) for p in raw], 'top': top, 'of': len(raw)}
+    for h in partial:
+        errors.setdefault(h, 'X stopped answering partway; only the newest posts were read')
     json.dump({'accts': out, 'errors': errors, 'at': ISO(NOW)}, open(f'{D}/tw.json', 'w'))
     json.dump(imgs, open(f'{D}/img.json', 'w'))
     print(f"accounts: {len(out)} | posts: {sum(len(v['items']) for v in out.values())} | pictures to describe: {len(imgs)} (list in {D}/img.json, write {D}/desc.json) | errors: {errors or 'none'}")
@@ -217,8 +250,8 @@ def say(c, desc):
     return (body + (' ' if body and m else '') + m).strip() or '(no text)'
 
 
-def spoken(acct, it, desc):
-    ch, me = it['chain'], acct
+def spoken(acct, it, desc, h=''):
+    ch, me = [dict(c, name=acct) if h and c.get('h', '').lower() == h.lower() else c for c in it['chain']], acct
     if len(ch) == 1:
         c = ch[0]
         if it['repost']:
@@ -259,11 +292,11 @@ def build(D):
         iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{day}'.encode()).hexdigest()[:14]
         if any(x['id'] == iid for x in items):
             iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{data["at"]}'.encode()).hexdigest()[:14]   # a second run the same day
-        paras = [f'{name} on X, {len(a["items"])} post{"s" if len(a["items"]) != 1 else ""} from {ct.strftime("%A")}, {ct.strftime("%B")} {ct.day}.']
+        paras = [f'{name} on X, {len(a["items"])} post{"s" if len(a["items"]) != 1 else ""} from {ct.strftime("%A")}, {ct.strftime("%B")} {ct.day}' + (f', his most-liked of {a["of"]}.' if a.get('top') else '.')]
         for k, it in enumerate(a['items']):
             if k:
                 paras.append('Next post.')
-            paras += [re.sub(r'\s+', ' ', x).strip() for x in spoken(name, it, desc)]
+            paras += [re.sub(r'\s+', ' ', x).strip() for x in spoken(name, it, desc, h)]
         n, t, rows = lqart.words(paras), 0.0, []
         for x in paras:
             rows.append([round(t), x])
