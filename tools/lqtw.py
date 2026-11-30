@@ -299,9 +299,19 @@ def spoken(acct, it, desc, h=''):
     return out
 
 
+def posts(D):
+    """Write W/posts.json: each post as it will be read aloud (picture descriptions included), for the interpretation step."""
+    data, desc = json.load(open(f'{D}/tw.json')), lqart.load(f'{D}/desc.json', {}) or {}
+    out = [{'key': it['id'], 'acct': a['name'], 'text': ' '.join(re.sub(r'\s+', ' ', x).strip() for x in spoken(a['name'], it, desc, h))}
+           for h, a in data['accts'].items() for it in a['items']]
+    json.dump(out, open(f'{D}/posts.json', 'w'), ensure_ascii=False, indent=1)
+    print(f'posts: {len(out)} (list in {D}/posts.json, write {D}/interp.json as {{key: interpretation or ""}})')
+
+
 def build(D):
     data = json.load(open(f'{D}/tw.json'))
     desc = lqart.load(f'{D}/desc.json', {}) or {}
+    interp = lqart.load(f'{D}/interp.json', {}) or {}
     feed = lqart.load(f'{D}/feed/tw.json', {}) or {}
     ct = NOW.astimezone(dt.timezone(dt.timedelta(hours=-6)))
     day = ct.strftime('%Y-%m-%d')
@@ -323,6 +333,9 @@ def build(D):
             if k:
                 paras.append('Next post.')
             paras += [re.sub(r'\s+', ' ', x).strip() for x in spoken(name, it, desc, h)]
+            note = re.sub(r'\s+', ' ', str(interp.get(it['id']) or '')).strip()
+            if note:
+                paras.append('Interpretation: ' + note.removeprefix('Interpretation:').strip())
         n, t, rows = lqart.words(paras), 0.0, []
         for x in paras:
             rows.append([round(t), x])
@@ -343,4 +356,4 @@ def build(D):
 
 if __name__ == '__main__':
     cmd, D = sys.argv[1], sys.argv[2].rstrip('/')
-    {'fetch': fetch, 'build': build}[cmd](D)
+    {'fetch': fetch, 'posts': posts, 'build': build}[cmd](D)
