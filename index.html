@@ -363,8 +363,17 @@ setInterval(() => {
   if (!wantPlay || au.paused || !Q[i]) { stuckSince = 0; lastT = -1; return; }
   const t = au.currentTime;
   if (t !== lastT) { lastT = t; stuckSince = Date.now(); return; }
-  if (nearEnd() && !segS() && stuckSince && Date.now() - stuckSince > 8000) advance();
+  if (nearEnd() && !segS() && stuckSince && Date.now() - stuckSince > 8000) { advance(); return; }
+  // Hung load: "playing" but no data and no progress for 12+ seconds (the request never answered, no error came).
+  if (!fxWait && !inSum && au.readyState < 3 && stuckSince && Date.now() - stuckSince > 12000) stalled();
 }, 2000);
+function stalled(){
+  stuckSince = Date.now();
+  if (tries < 3) { tries++; $('st').classList.remove('err'); $('st').textContent = 'Reconnecting…'; recover(); return; }
+  if (inSA) { saFail.add(Q[i].id); au.removeAttribute('src'); load(i, true); return; }   // recording won't come: the phone's voice reads it
+  wantPlay = false; au.pause(); $('play').textContent = '▶';
+  $('st').classList.add('err'); $('st').textContent = 'This episode would not load. Tap ▶ to try again, or ⏭ to skip it.';
+}
 au.onerror = () => {
   if (!Q[i] || !au.getAttribute('src')) return;
   if (inSA) { saFail.add(Q[i].id); const go = wantPlay; au.removeAttribute('src'); load(i, go); return; }
