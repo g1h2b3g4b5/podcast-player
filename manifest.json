@@ -1,6 +1,6 @@
 {
-  "name": "Podcast Player",
-  "short_name": "Podcasts",
+  "name": "Listening Player",
+  "short_name": "Listening",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
