@@ -16,6 +16,8 @@ Used by the "Listening Queue tweets (daily)" scheduled task, which downloads int
 Spoken shape (Ryan, Nov 28 2026): a chain is read from the furthest post outward. "To give context to a Joel Berry
 retweet, here is the furthest post in the chain, from A: ..." then "This was then retweeted by B, who said: ..." and
 finally "This was then retweeted by Joel Berry, who said: ...". Plain reposts are read too. Pictures are described.
+No redundancy (Dec 1 2026): a post is read in full once across all accounts; a repost of it is dropped, and a quote of it
+gets a one-line pointer ("quoted the James Lindsay post from today's James Lindsay tweets, the one beginning ...").
 """
 import datetime as dt, hashlib, json, os, re, sys, time, urllib.request
 
@@ -180,11 +182,31 @@ def timeline(h, since, seen, pages=PAGES, cap=MAX_POSTS):
     return posts[:cap]
 
 
+HEARD_DAYS = 3        # a post read in full stays "already heard" this long, across all accounts
+
+
+def snippet(c):
+    w = re.sub(r'https?://\S+', '', c.get('text') or '').split()
+    if not w:
+        return 'the one with a picture' if c.get('media') else 'the one with no text'
+    return 'the one beginning: ' + ' '.join(w[:12]).rstrip('.,;:') + ('...' if len(w) > 12 else '')
+
+
 def fetch(D):
+    """No redundancy across accounts (Ryan, Dec 1 2026): a post is read in full only once. A plain repost of a post
+    already read (in any account's list today, or in the last few days) is dropped and does not take one of the
+    account's daily places. A quote post or retweet chain that builds on a post already read gets a short reference
+    to it ("quoted the James Lindsay post from today's James Lindsay tweets, the one beginning ...") and then only
+    the new commentary is read. Each account's own posts are claimed first, so a post is read in full under its author."""
     accts = (lqart.load(f'{D}/config/xAccts.json', {}) or {}).get('list') or []
     feed = lqart.load(f'{D}/feed/tw.json', {}) or {}
     os.makedirs(f'{D}/img', exist_ok=True)
-    out, imgs, errors = {}, [], {}
+    day = NOW.astimezone(dt.timezone(dt.timedelta(hours=-6))).strftime('%Y-%m-%d')
+    heard = {k: v for k, v in (feed.get('heard') or {}).items()
+             if (NOW.date() - dt.date.fromisoformat(v.get('d') or day)).days <= HEARD_DAYS}
+    out, imgs, errors, A = {}, [], {}, []
+
+    # 1. read every timeline
     for a in accts:
         h = (a.get('h') if isinstance(a, dict) else str(a)).strip().lstrip('@')
         if not h:
@@ -197,38 +219,69 @@ def fetch(D):
         except Exception as e:
             errors[h] = str(e)[:140]
             continue
-        keep = None
-        if top:
-            # Busy accounts (Ryan, Nov 29: James Lindsay 10 a day, Cody Libolt 5): only the day's most-liked posts,
-            # about 70% his own posts (quote posts and thread posts count as his) and 30% reposts. A repost is ranked
-            # by the liked count of the post he reposted. Short of one kind, the other fills the places.
-            def ok(t):
-                r = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
-                return not (r and ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower() and (r.get('screen_name') or '').lower() != h.lower())
-            cand = [p for p in raw if ok(p['t'])]
-            likes = lambda p: int(p['t'].get('likes') or 0)
-            own = sorted([p for p in cand if not p['repost']], key=likes, reverse=True)
-            rps = sorted([p for p in cand if p['repost']], key=likes, reverse=True)
-            n_own = round(top * float(a.get('own', 0.7)))
-            n_own = min(len(own), max(n_own, top - len(rps)))
-            keep = {id(p) for p in own[:n_own] + rps[:top - n_own]}
-        quoted = {str((p['t'].get('quote') or {}).get('id')) for p in raw if p['t'].get('quote') and (keep is None or id(p) in keep)}
-        items = []
-        for p in reversed(raw):           # oldest first
-            if p['repost'] and not p['t'].get('quote') and str(p['t'].get('id')) in quoted:
-                continue                  # he reposted it and also quoted it: read it once, with his comment
-            t = p['t']
-            if keep is not None and id(p) not in keep:
-                continue
-            mine = ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower()
-            rep = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
-            if mine and rep and (rep.get('screen_name') or '').lower() != h.lower():
-                continue                  # his replies to other people are left out (Ryan, Nov 28)
-            ch = chain_of(t)
-            if mine and rep:              # a reply to himself continues his thread: not the post it answers
-                ch = [c for c in ch if not c.get('parent')]
-            items.append({'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch})
-            for c in ch:
+        name = (a.get('name') if isinstance(a, dict) else '') or (who(raw[0]['t']) if raw and not raw[0]['repost'] else h)
+
+        def ok(t, h=h):   # his replies to other people are left out (Ryan, Nov 28)
+            r = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
+            return not (r and ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower() and (r.get('screen_name') or '').lower() != h.lower())
+        likes = lambda p: int(p['t'].get('likes') or 0)
+        for k, p in enumerate(raw):
+            p['k'] = k
+        cand = [p for p in raw if ok(p['t'])]
+        own = sorted([p for p in cand if not p['repost']], key=likes, reverse=True)
+        rps = sorted([p for p in cand if p['repost']], key=likes, reverse=True)
+        # Busy accounts (Ryan, Nov 29): the day's most-liked posts, about 70% his own (quote and thread posts count as
+        # his) and 30% reposts, a repost ranked by the likes of the post he reposted; short of one kind, the other fills.
+        n_own = min(len(own), round(top * float(a.get('own', 0.7)))) if top else len(own)
+        A.append({'h': h, 'name': name, 'raw': raw, 'own': own, 'rps': rps, 'top': top, 'n_own': n_own, 'keep': []})
+
+    def build_item(x, p):
+        h, name, t = x['h'], x['name'], p['t']
+        mine = ((t.get('author') or {}).get('screen_name') or '').lower() == h.lower()
+        rep = t.get('replying_to') if isinstance(t.get('replying_to'), dict) else None
+        ch = chain_of(t)
+        if mine and rep:                  # a reply to himself continues his thread: not the post it answers
+            ch = [c for c in ch if not c.get('parent')]
+        for c in ch:
+            if c['h'].lower() == h.lower():
+                c['name'] = name
+            prior = heard.get(c['id'])
+            if prior and prior.get('item') != str(t.get('id')):
+                c['heard'] = dict(prior, same=prior.get('in') == name)
+            else:
+                heard[c['id']] = {'n': c['name'], 'in': name, 's': snippet(c), 'd': day, 'item': str(t.get('id'))}
+        x['keep'].append({'k': p['k'], 'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch})
+
+    # 2. each account's own posts first, so a post is read in full under the account that wrote it
+    for x in A:
+        for p in x['own'][:x['n_own']]:
+            n = dict(node(p['t']), name=x['name'])
+            heard.setdefault(n['id'], {'n': x['name'], 'in': x['name'], 's': snippet(n), 'd': day, 'item': n['id']})
+    for x in A:
+        for p in x['own'][:x['n_own']]:
+            build_item(x, p)
+    # 3. then reposts, skipping any post already read in full
+    for x in A:
+        room = (x['top'] - len(x['keep'])) if x['top'] else None
+        for p in x['rps']:
+            if room is not None and room <= 0:
+                break
+            if str(p['t'].get('id')) in heard:
+                continue                  # already read (his own quote of it, or another account's list): drop it
+            build_item(x, p)
+            room = None if room is None else room - 1
+        if x['top']:                      # short of reposts: more of his own posts fill the places
+            for p in x['own'][x['n_own']:x['n_own'] + max(0, x['top'] - len(x['keep']))]:
+                build_item(x, p)
+
+    # 4. pictures of the parts that will be read in full, and the per-account lists (oldest post first)
+    for x in A:
+        items = sorted(x['keep'], key=lambda i: -i['k'])
+        for it in items:
+            it.pop('k', None)
+            for c in it['chain']:
+                if c.get('heard'):
+                    continue
                 for k, m in enumerate(c['media']):
                     if not m.get('url'):
                         continue
@@ -243,13 +296,15 @@ def fetch(D):
                                          'post': c['text'][:200]})
                         except Exception:
                             m['file'] = None
-        name = (a.get('name') if isinstance(a, dict) else '') or (who(raw[0]['t']) if raw and not raw[0]['repost'] else h)
-        out[h] = {'name': name, 'items': items, 'all': [str(p['t'].get('id')) for p in raw], 'top': top, 'of': len(raw)}
+        out[x['h']] = {'name': x['name'], 'items': items, 'all': [str(p['t'].get('id')) for p in x['raw']], 'top': x['top'], 'of': len(x['raw'])}
     for h in partial:
         errors.setdefault(h, 'X stopped answering partway; only the newest posts were read')
-    json.dump({'accts': out, 'errors': errors, 'at': ISO(NOW)}, open(f'{D}/tw.json', 'w'))
+    for v in heard.values():
+        v.pop('item', None)
+    json.dump({'accts': out, 'errors': errors, 'at': ISO(NOW), 'heard': heard}, open(f'{D}/tw.json', 'w'))
     json.dump(imgs, open(f'{D}/img.json', 'w'))
-    print(f"accounts: {len(out)} | posts: {sum(len(v['items']) for v in out.values())} | pictures to describe: {len(imgs)} (list in {D}/img.json, write {D}/desc.json) | errors: {errors or 'none'}")
+    dup = sum(1 for v in out.values() for it in v['items'] for c in it['chain'] if c.get('heard'))
+    print(f"accounts: {len(out)} | posts: {sum(len(v['items']) for v in out.values())} | already-heard posts referenced briefly: {dup} | pictures to describe: {len(imgs)} (list in {D}/img.json, write {D}/desc.json) | errors: {errors or 'none'}")
 
 
 def media_words(c, desc):
@@ -276,8 +331,34 @@ def say(c, desc):
     return (body + (' ' if body and m else '') + m).strip() or '(no text)'
 
 
+def heard_ref(c):
+    """A short pointer to a post already read in full, instead of reading it again (Ryan, Dec 1 2026)."""
+    hd = c['heard']
+    if hd.get('same'):
+        where = 'read earlier in this list'
+    elif hd.get('d') == NOW.astimezone(dt.timezone(dt.timedelta(hours=-6))).strftime('%Y-%m-%d'):
+        where = f"from today's {hd['in']} tweets"
+    else:
+        where = f"from {dt.date.fromisoformat(hd['d']).strftime('%A')}'s {hd['in']} tweets"
+    return f"the {hd['n']} post {where}, {hd['s']}"
+
+
 def spoken(acct, it, desc, h=''):
     ch, me = [dict(c, name=acct) if h and c.get('h', '').lower() == h.lower() else c for c in it['chain']], acct
+    cut = max((i for i, c in enumerate(ch) if c.get('heard')), default=None)
+    if cut is not None:                   # builds on a post already read: point to it, read only what is new
+        ref, rest = ch[cut], ch[cut + 1:]
+        verb = 'responded to' if ref.get('parent') else 'quoted'
+        if not rest:
+            return []
+        if len(rest) == 1 and not it['repost']:
+            return [f'{me} {verb} {heard_ref(ref)}. {me} said: {say(rest[0], desc)}']
+        out = [f'To give context to a {me} {"repost" if it["repost"] else "retweet"}: it builds on {heard_ref(ref)}.']
+        for c in rest:
+            out.append(f'{c["name"]} {verb} that, saying: {say(c, desc)}' if c is rest[0] else f'This was then retweeted by {c["name"]}, who said: {say(c, desc)}')
+        if it['repost']:
+            out.append(f'{me} reposted that.')
+        return out
     if len(ch) == 1:
         c = ch[0]
         if it['repost']:
@@ -349,7 +430,7 @@ def build(D):
     os.makedirs(f'{D}/out', exist_ok=True)
     json.dump(writes, open(f'{D}/tbatch.json', 'w'))
     errs = data.get('errors') or {}
-    json.dump({'items': sorted(items, key=lambda x: x.get('pub') or ''), 'seen': seen, 'last': last, 'errors': errs, 'updated': ISO(NOW)}, open(f'{D}/out/tw.json', 'w'))
+    json.dump({'items': sorted(items, key=lambda x: x.get('pub') or ''), 'seen': seen, 'last': last, 'heard': data.get('heard') or feed.get('heard') or {}, 'errors': errs, 'updated': ISO(NOW)}, open(f'{D}/out/tw.json', 'w'))
     missing = [i['key'] for i in (lqart.load(f'{D}/img.json', []) or []) if not (desc.get(i['key']) or '').strip()]
     print(f'read-alouds: {len(writes) // 2} | batch: {D}/tbatch.json | feed: {D}/out/tw.json | pictures without a description: {len(missing)} | errors: {errs or "none"}')
 
