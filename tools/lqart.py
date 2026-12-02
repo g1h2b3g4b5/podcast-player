@@ -27,6 +27,7 @@ PER_BLOG = 10       # at most this many posts per blog
 KEEP_DAYS = 21      # a listed post stays this long even after it leaves the blog's feed
 WPM = 165           # read-aloud speed, for the estimated length
 MIN_WORDS = 120     # fewer words than this is only a teaser, not the post
+SHORT_WORDS = 40    # a post read from its own web page may be this short (Not the Bee briefs)
 MAX_WORDS = 9000    # longer posts are read up to here
 SUM_WORDS = 550     # one summary paragraph per this many words
 DONE = {'done', 'listened', 'removed'}
@@ -99,6 +100,15 @@ JUNK = re.compile(r'(comment|share|social|related|sidebar|subscribe|newsletter|p
                   r'breadcrumb|cookie|popup|modal|paywall|signup|sign-up|tags?-list|post-meta|wp-block-buttons)', re.I)
 
 
+# A page wrapper whose name only mentions a junk word ("content-sidebar-wrap" on Lifeway Research holds the post and
+# the sidebar) is not junk itself: its sidebar child is skipped on its own.
+WRAPPER = re.compile(r'(wrap|content|container|layout|inner|main|body|site)', re.I)
+
+
+def is_junk(names):
+    return any(JUNK.search(t) and not WRAPPER.search(t) for t in names.split())
+
+
 class Paras(HTMLParser):
     """Collects readable paragraphs. With want_article, only text inside the page's <article> (or <main>) counts
     when the page has one."""
@@ -121,7 +131,7 @@ class Paras(HTMLParser):
                 self.flush()
             return
         a = dict(attrs)
-        junk = tag in SKIP or bool(JUNK.search((a.get('class') or '') + ' ' + (a.get('id') or ''))) and tag in ('div', 'section', 'ul', 'p', 'span')
+        junk = tag in SKIP or is_junk((a.get('class') or '') + ' ' + (a.get('id') or '')) and tag in ('div', 'section', 'ul', 'p', 'span')
         if tag in BLOCK:
             self.flush()
         # A <div role="article" aria-label="Article content"> (Not the Bee) is the post body too.
@@ -626,6 +636,7 @@ def post_text(it, blogs):
             pg = page_text(it['url'])
             if words(pg) > words(best) * 1.2:
                 best = pg
+            it['_page'] = True      # the post's own page was read: a short post is the whole post, not a teaser
         except Exception as e:
             if not best:
                 raise RuntimeError(f'could not open the post ({str(e)[:80]})')
@@ -709,7 +720,7 @@ def needs(D, have):
         try:
             paras = post_text(it, blogs)
             n = words(paras)
-            if n < MIN_WORDS:
+            if n < (SHORT_WORDS if it.pop('_page', False) else MIN_WORDS):
                 raise RuntimeError(f'only a preview could be read ({n} words); the full post may be for subscribers')
             secs, t, rows = round(n / WPM * 60), 0.0, []
             for x in paras:
