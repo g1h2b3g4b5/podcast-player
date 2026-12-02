@@ -334,7 +334,7 @@ function finishNext(){
   if (q.id && !H.has(q.id)) { H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); fxPrune(); }
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
   if (k < Q.length) { load(k, true); window.scrollTo(0, 0); }
-  else { au.pause(); mark(); $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  else if (!nextSection()) { au.pause(); mark(); $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 $('fn').onclick = finishNext;
 $('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
@@ -355,7 +355,7 @@ function advance(){
   if (i < Q.length - 1) {
     load(i + 1, true);
     au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; });
-  } else { wantPlay = false; $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  } else if (!nextSection()) { wantPlay = false; $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 au.onended = () => (inSeg && segV === 's') ? segDone() : advance();
 // Safety net: still "playing" but stuck in the last stretch for 8+ seconds means the stream ended without saying so.
@@ -527,7 +527,7 @@ function sumDone(){
   pauseSum(); heard();
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
   if (k < Q.length) { load(k, true); window.scrollTo(0, 0); }
-  else { $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  else if (!nextSection()) { $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 function toEpisode(at){
   const q = Q[i], sm = sumOf(q); if (!q) return;
@@ -947,6 +947,31 @@ function renderPL(){
     }
     box.appendChild(dt);
   });
+}
+// Keep going (Dec 2, 2026): when the last episode of a section ends, the next audio section of the Playlist starts
+// right here, in Playlist order, without going back to the queue. It stops at the first section of videos
+// (Full YouTube videos) or when no audio section with something unheard is left.
+function nextSection(){
+  if (!PL || !Array.isArray(PL.secs)) return false;
+  const k = PL.secs.findIndex(x => x[0] === PL.cur); if (k < 0) return false;
+  for (let n = k + 1; n < PL.secs.length; n++) {
+    const sec = PL.secs[n];
+    if (sec[2] === 0 || sec[2] === false) return false;               // videos: the audio part of the Playlist is over
+    if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // empty, or too big to carry
+    let items; try { items = toItems(sec[3]); } catch (e) { continue; }
+    const f = items.findIndex(q => !(q.id && H.has(q.id)));
+    if (f < 0) continue;
+    const cs = PL.secs[k];   // the section being left keeps the order it has now, as when switching by hand
+    if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, m) => [q.id, m])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
+    items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
+    Q = items; PL.cur = sec[0];
+    ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
+    renderList(); renderPL();
+    load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0);
+    $('st').textContent = 'Now playing ' + sec[1] + '.';
+    return true;
+  }
+  return false;
 }
 function switchTo(key){
   // The section being left keeps the order it has now, for switching back to it.
