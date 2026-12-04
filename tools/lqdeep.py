@@ -433,10 +433,37 @@ def seg_len(D, iid, rows, n):
     return max(real, last + 5) if real else max(float(n.get('dur') or 0), last + 5)
 
 
-def read_seg(D, iid, n, ends=None):
+MAXAD = 420        # a gap longer than this many seconds between two segments is not trusted to be only ads
+MINAD = 8          # a gap shorter than this is not worth a jump
+
+
+def ad_cuts(rows, segs, ends):
+    """Where the player should leave each segment so the ads at its tail are not played (Ryan, Dec 4 2026): one time
+    per segment, 0 = play it to its end. The summarizer's end may be the start of the last line of the show or of the
+    first line of the ad, and transcript lines carry only a start time, so the cut is put where the line after the one
+    holding that end begins (or, when nothing follows within 30 s, where that line ends at an unhurried reading speed). That
+    can leave a few seconds of an ad; it never takes words off the show. The last segment is never cut (see below)."""
+    ts = [r[0] for r in rows]
+    cuts = []
+    for k, ((st, _, _, _), en) in enumerate(zip(segs, ends)):
+        if k == len(segs) - 1:
+            cuts.append(0); continue
+        nxt = segs[k + 1][0]
+        j = max((i for i, t in enumerate(ts) if t <= en + 0.5), default=None)
+        ce = en
+        if j is not None:
+            said = ts[j] + max(3.0, len(str(rows[j][1]).split()) * 0.5 + 1.5)
+            ce = max(en, ts[j + 1] if j + 1 < len(ts) and ts[j + 1] - ts[j] <= 30 else said)
+        ce = round(min(ce, nxt), 1)
+        cuts.append(ce if MINAD <= nxt - ce <= MAXAD and ce - st >= MINSEG else 0)
+    return cuts
+
+
+def read_seg(D, iid, n, ends=None, cuts=None):
     """Reads the summarizer's answer for a segmented episode. Returns [(start, end, title, [paragraphs]), ...],
     cleaned so segments are in order, inside the episode and never overlap. Raises ValueError when unusable.
-    ends, when given, is filled with where each segment's own content stops (before the ads at its tail)."""
+    ends, when given, is filled with where each segment's own content stops (before the ads at its tail);
+    cuts, when given, with where the player leaves each segment to skip those ads (see ad_cuts)."""
     rows = json.load(open(f'{D}/tx/{iid}.json'))
     total = seg_len(D, iid, rows, n)
     last = max((r[0] for r in rows), default=0)
@@ -471,8 +498,11 @@ def read_seg(D, iid, n, ends=None):
     # The last segment always runs to the end of the audio (Ryan, Nov 20 2026): the summarizer sometimes ends it at
     # the last ad break although show content follows (Ben Shapiro, Nov 20: cut at 58:04 of 64:33, just as the ICC
     # story began), so the player moved on early. Trailing ads or an outro become that segment's tail instead.
+    own = [en for _, en, _, _ in out]
     if ends is not None:
-        ends[:] = [en for _, en, _, _ in out]
+        ends[:] = own
+    if cuts is not None:
+        cuts[:] = ad_cuts(rows, out, own)
     out = [(st, out[k + 1][0] if k < len(out) - 1 else total, title, paras)
            for k, (st, en, title, paras) in enumerate(out)]
     covered = sum(en - st for st, en, _, _ in out)
@@ -544,12 +574,14 @@ def finalize(D):
         doc = None
         if n.get('seg') and os.path.exists(sp):
             try:
-                p, sg, ends = [], [], []
-                segs = read_seg(D, iid, n, ends)
+                p, sg, ends, cuts = [], [], [], []
+                segs = read_seg(D, iid, n, ends, cuts)
                 for st, en, title, paras in segs:
                     sg.append([st, en, len(p), title])
                     p += [[round(st + (en - st) * j / len(paras)), x] for j, x in enumerate(paras)]
                 doc = {'p': p, 'sg': sg, 'at': now, 'src': n['kind'], 'dur': n.get('dur') or 0}
+                if any(cuts):
+                    doc['ce'] = cuts      # where each segment's ads begin: the player jumps from there to the next segment
                 fp = seg_fp(D, iid, segs, ends)
                 if fp:
                     doc['fp'] = fp
@@ -813,6 +845,8 @@ def publish(D, repo):
                 out['sg'] = doc['sg']
                 if doc.get('fp'):
                     out['fp'] = doc['fp']
+                if doc.get('ce'):
+                    out['ce'] = doc['ce']
         elif doc.get('err') and not doc.get('p') and at and (NOW - at).days < 3:
             out = {'err': str(doc['err'])[:200]}
         if out is not None:

@@ -190,7 +190,8 @@ let P = ls.get('pp-posmap', {});
 const SG = ls.get('pp-seg', {});   // id -> { k: segment playing, m: {seg: 'o'|'s'}, o: {seg: place in original}, s: {seg: place in summary} }
 let inSeg = false, segK = 0, segV = 'o';
 Q.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
-// Lined-up copies of segmented episodes (see "Lining up" below): FX[id] = { url, sg } lined up, or { off: 1 } play as before.
+// Lined-up copies of segmented episodes (see "Lining up" below): FX[id] = { url, sg, ce } lined up, or { off: 1 } play as before
+// (ce = where each segment's ads begin, see segEnd).
 const FX = {}, fxJob = {}, fxPct = {}, AC = 'pp-audio';
 let fxWait = null;   // id of the episode whose original is waiting for its copy
 let sumOpen = ls.get('pp-sumopen', false) === true;   // summary text is collapsed unless opened
@@ -670,8 +671,8 @@ function fxFind(u, sig, from){   // first place at or after `from` where the byt
   return -1;
 }
 // blob: this phone's copy. fp: { b: bytes per second, k: [[[offset in the measured copy, hex], ...] per segment] }.
-// sg: the measured segments. Returns { sg: the segments as they lie in this copy, hits } or null when nothing fits.
-async function lineUp(blob, fp, sg){
+// sg: the measured segments. Returns { sg: the segments as they lie in this copy, ce: the ad cuts likewise, hits } or null when nothing fits.
+async function lineUp(blob, fp, sg, ce){
   const N = blob.size, B = fp.b, hd = new Uint8Array(await blob.slice(0, 10).arrayBuffer());
   let d0 = 0;
   if (hd[0] === 0x49 && hd[1] === 0x44 && hd[2] === 0x33) d0 = 10 + ((hd[6] & 127) << 21 | (hd[7] & 127) << 14 | (hd[8] & 127) << 7 | (hd[9] & 127)) + ((hd[5] & 16) ? 10 : 0);
@@ -710,14 +711,19 @@ async function lineUp(blob, fp, sg){
   const st = sg.map((g, k) => Math.max(0, Math.round((g[0] + shifts[k] / B) * 10) / 10)), end = Math.round((N - d0) / B * 10) / 10;
   const out = sg.map((g, k) => [st[k], k < sg.length - 1 ? st[k + 1] : end, g[2], g[3]]);
   if (out.some(g => !(g[1] - g[0] > 5))) return null;
-  return { sg: out, hits };
+  // ce: where each segment's ads begin in the measured copy (0 = none). The show before them is the same bytes in every copy, so it moves with its segment.
+  const cut = Array.isArray(ce) ? sg.map((g, k) => +ce[k] > 0 ? Math.round((+ce[k] + shifts[k] / B) * 10) / 10 : 0) : null;
+  return { sg: out, hits, ce: cut };
 }
 /*LINEUP*/
 async function fxGet(q){
   const id = q.id, base = q.sg0 || q.sg;
   let j = null; try { const r = await fetch('a/' + encodeURIComponent(id) + '.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) j = await r.json(); } catch (e) {}
-  const fp = j && j.fp;
-  if (!fp || !(fp.b > 0) || !Array.isArray(fp.k) || fp.k.length !== base.length || !Array.isArray(j.sg) || j.sg.length !== base.length || j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5)) return { off: 1 };
+  const fp = j && j.fp, same = j && Array.isArray(j.sg) && j.sg.length === base.length && !j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5);
+  // ce: where the ads at the end of each segment begin (Ryan, Dec 4 2026: skip them). Measured on the summary run's copy.
+  const ce = same && Array.isArray(j.ce) && j.ce.length === base.length ? j.ce : null;
+  if (!fp) return { off: 1, ce };   // no fingerprints: a show served as one fixed file, the measured times fit as they are
+  if (!(fp.b > 0) || !Array.isArray(fp.k) || fp.k.length !== base.length || !Array.isArray(j.sg) || j.sg.length !== base.length || j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5)) return { off: 1 };
   let blob = null, cache = null;
   try { cache = await caches.open(AC); const hit = await cache.match(fxKey(id)); if (hit) blob = await hit.blob(); } catch (e) {}
   if (blob && blob.size < 10000) blob = null;
@@ -728,7 +734,7 @@ async function fxGet(q){
       const r = await fetch(q.a, { signal: ctl.signal, cache: 'no-store', referrerPolicy: 'no-referrer' });
       if (!r.ok || !r.body) throw new Error('no audio');
       const len = +r.headers.get('content-length') || 0;
-      if (len && len === fp.n) { ctl.abort(); return { off: 1 }; }   // the very file the run measured: its times fit as they are
+      if (len && len === fp.n) { ctl.abort(); return { off: 1, ce }; }   // the very file the run measured: its times fit as they are
       const rd = r.body.getReader(); let parts = [], held = 0, got = 0; blob = new Blob([], { type: 'audio/mpeg' });
       for (;;) {
         const { done, value } = await rd.read(); if (done) break;
@@ -741,9 +747,9 @@ async function fxGet(q){
     } finally { clearInterval(watch); }
     try { if (cache) await cache.put(fxKey(id), new Response(blob, { headers: { 'content-type': 'audio/mpeg' } })); } catch (e) {}
   }
-  const al = await lineUp(blob, fp, base);
-  if (!al) return { off: 1 };
-  return { url: URL.createObjectURL(blob), sg: al.sg };
+  const al = await lineUp(blob, fp, base, ce);
+  if (!al) return { off: 1 };   // not lined up: the ad cuts would not fit this copy either, so none are used
+  return { url: URL.createObjectURL(blob), sg: al.sg, ce: al.ce };
 }
 function fxEnsure(q){
   const id = q.id; if (FX[id]) return Promise.resolve(FX[id]);
@@ -775,8 +781,10 @@ function segMode(q, k){ const st = SG[q.id]; return (st && st.m && st.m[k]) || (
 function saveSeg(){ const ks = Object.keys(SG); if (ks.length > 120) ks.slice(0, ks.length - 120).forEach(x => delete SG[x]); ls.set('pp-seg', SG); }
 // Where segment k's summary starts and stops inside the summary recording (it stops just short of the next one).
 function segSum(q, k){ const a = q.ss[q.sg[k][2]] || 0, nx = k < q.sg.length - 1 ? q.ss[q.sg[k + 1][2]] : null; return [a, nx == null ? Infinity : Math.max(a + 0.5, nx - 0.55)]; }
+// Where segment k of the original stops playing: where its ads begin when that is known, else its end (the next segment's start).
+function segEnd(q, k){ const g = q.sg[k], x = FX[q.id], c = x && x.ce ? +x.ce[k] : 0; return c > g[0] + 5 && c < g[1] - 3 ? c : g[1]; }
 function segBase(){ const q = Q[i]; return segV === 's' ? segSum(q, segK)[0] : q.sg[segK][0]; }
-function segSpan(){ const q = Q[i]; if (segV !== 's') return q.sg[segK][1] - q.sg[segK][0]; const [a, b] = segSum(q, segK); return Math.max(1, (b === Infinity ? (au.duration && au.getAttribute('src') === q.sa ? au.duration : a + 60) : b) - a); }
+function segSpan(){ const q = Q[i]; if (segV !== 's') return segEnd(q, segK) - q.sg[segK][0]; const [a, b] = segSum(q, segK); return Math.max(1, (b === Infinity ? (au.duration && au.getAttribute('src') === q.sa ? au.duration : a + 60) : b) - a); }
 function loadSeg(q, go){
   inSeg = true; const st = segSt(q);
   segK = Math.max(0, Math.min(q.sg.length - 1, st.k || 0));
@@ -798,7 +806,7 @@ function segStart(go){
   if (segV === 's' && !FX[q.id] && q.sg.some((x, n) => segMode(q, n) === 'o')) fxEnsure(q);   // a later segment will need it
   let t, src;
   if (segV === 's') { const [a, b] = segSum(q, segK), sv = st.s[segK] || 0; t = sv > a && sv < b - 1 ? sv : a; src = q.sa; }
-  else { let sv = st.o[segK] || 0; if (sv && st.b[segK] != null) sv += g[0] - st.b[segK]; t = sv > g[0] && sv < g[1] - 2 ? sv : g[0]; src = oSrc(q); }
+  else { let sv = st.o[segK] || 0; if (sv && st.b[segK] != null) sv += g[0] - st.b[segK]; t = sv > g[0] && sv < segEnd(q, segK) - 2 ? sv : g[0]; src = oSrc(q); }
   lastGood = t;
   if (au.getAttribute('src') === src && au.readyState >= 1 && !au.error) { startAt = 0; if (Math.abs(au.currentTime - t) > 0.4) au.currentTime = t; }
   else { startAt = t; au.src = src; }
@@ -822,7 +830,7 @@ function segTick(){
     st.s[segK] = t; pos = t - a;
   } else {
     const g = q.sg[segK];
-    if (t >= g[1] - 0.15) {
+    if (t >= segEnd(q, segK) - 0.15) {   // the segment's own content is over: its ads, when their start is known, are jumped
       delete st.o[segK];
       // Still original and the next segment starts right here (or you moved ahead into a later one): keep going without a jump.
       const j = q.sg.findIndex((x, n) => n > segK && t >= x[0] - 1.5 && t < x[1] - 1);
@@ -876,7 +884,7 @@ function segUI(){
   q.sg.forEach((x, k) => {
     const r = document.createElement('div'); r.className = 'sgr' + (k === segK ? ' cur' : '');
     const nm = document.createElement('div'); nm.className = 'sgn'; nm.textContent = (k + 1) + '. ' + (x[3] || 'Segment ' + (k + 1));
-    const sm = document.createElement('small'); sm.textContent = f(x[0]) + ' · ' + f(x[1] - x[0]) + ' long'; nm.appendChild(sm);
+    const sm = document.createElement('small'); sm.textContent = f(x[0]) + ' · ' + f(segEnd(q, k) - x[0]) + ' long'; nm.appendChild(sm);
     nm.onclick = () => segGo(k);
     const v = segMode(q, k), b = document.createElement('button'); b.type = 'button'; b.className = 'sgv' + (v === 's' ? ' s' : '');
     b.textContent = v === 's' ? '🔊 Summary' : 'Original'; b.setAttribute('aria-label', 'Segment ' + (k + 1) + ' plays as ' + (v === 's' ? 'summary' : 'original') + '. Tap to switch.');
