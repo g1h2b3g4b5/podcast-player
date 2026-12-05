@@ -252,6 +252,7 @@ function mark(){
   if (typeof srBtn === 'function') try { srBtn(); } catch (e) {}
   if (typeof frBtn === 'function') try { frBtn(); } catch (e) {}
   if (typeof fxShow === 'function') try { fxShow(); } catch (e) {}
+  try { fnLabel(); } catch (e) {}
 }
 function setRate(r){ rate = r; au.playbackRate = r; ls.set('pp-rate', r); mark(); }
 // Summaries have their own reading speed (0.5x to 2x). A change picks up from the last word spoken, not the paragraph start.
@@ -337,7 +338,12 @@ function finishNext(){
   if (k < Q.length) { load(k, true); window.scrollTo(0, 0); }
   else if (!nextSection()) { au.pause(); mark(); $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
-$('fn').onclick = finishNext;
+$('fn').onclick = () => {
+  const q = Q[i];
+  if (inSeg && q && q.sg && segK < q.sg.length - 1) { const st = segSt(q); delete st.o[segK]; delete st.s[segK]; segK++; segStart(true); window.scrollTo(0, 0); return; }
+  finishNext();
+};
+function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
 $('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
 $('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
 $('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? sk(segV === 's' ? 10 : 30) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
