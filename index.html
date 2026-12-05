@@ -120,7 +120,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 </div>
 <ol id="list"></ol>
 <section id="pl" class="pl" hidden></section>
-<audio id="au" preload="metadata"></audio>
+<audio id="au" preload="auto"></audio>
 <script type="module">
 // The episode list arrives in the link's #fragment (never sent to any server) and is kept on this phone.
 const $ = id => document.getElementById(id), au = $('au');
@@ -308,7 +308,7 @@ function broken(){ return !!au.error || au.networkState === 3 || !au.currentSrc;
 function recover(){
   const q = Q[i]; if (!q) return;
   startAt = lastGood || au.currentTime || startAt || 0;
-  au.removeAttribute('src'); au.load(); au.src = (inSA || segS()) ? q.sa : oSrc(q); au.playbackRate = curRate();
+  au.removeAttribute('src'); au.load(); au.src = inSA ? saSrc(q) : segS() ? q.sa : oSrc(q); au.playbackRate = curRate();
   if (wantPlay) au.play().catch(() => {});
 }
 let pausedAt = 0, kickTimer = null;
@@ -339,12 +339,12 @@ function finishNext(){
 }
 $('fn').onclick = finishNext;
 $('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
-$('next').onclick = () => { if (i < Q.length - 1) load(i + 1, true); };
+$('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
 $('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? sk(segV === 's' ? 10 : 30) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } au.currentTime = (inSeg ? segBase() : 0) + +e.target.value; };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
-au.onplaying = () => { fxAhead(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
+au.onplaying = () => { fxAhead(); if (inSA) saAhead(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
 au.onpause = () => { $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); };
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
@@ -427,13 +427,22 @@ const useSummary = q => !!(sumOf(q) && !(q && q.sg) && (synth || q.sa) && (!q.a 
 const saFail = new Set();
 let inSA = false;
 const useSA = q => useSummary(q) && !!q.sa && !saFail.has(q.id);
+const SAB = {}, saJob = {};
+const saSrc = q => (q && SAB[q.sa]) || (q && q.sa);
+function saGet(url){
+  if (!url || SAB[url] || saJob[url] || !navigator.onLine) return;
+  saJob[url] = fetch(url).then(r => r.ok ? r.blob() : null).then(b => {
+    if (b && b.size > 1000) { SAB[url] = URL.createObjectURL(b); const ks = Object.keys(SAB); if (ks.length > 12) ks.slice(0, ks.length - 12).forEach(k => { if (k !== (Q[i] && Q[i].sa)) { URL.revokeObjectURL(SAB[k]); delete SAB[k]; } }); }
+  }).catch(() => {}).finally(() => { delete saJob[url]; });
+}
+function saAhead(){ let n = 0; for (let k = i; k < Q.length && n < 4; k++) { const q = Q[k]; if (q && q.sa && !(q.id && H.has(q.id)) && useSA(q)) { saGet(q.sa); n++; } } }
 const paraAt = (q, t) => { const ss = (q && q.ss) || []; let k = 0; while (k < ss.length - 1 && t + 0.3 >= ss[k + 1]) k++; return k; };
 function loadSA(q, go, t){
   inSA = true; inSum = false;
   $('drive').classList.add('sum'); $('sumbox').hidden = false; labels(true);
   t = t === 0 ? 0 : (P['S:' + q.id] || 0);
   clearTimeout(retryTimer); tries = 0; pastEnd = 0; wantPlay = !!go; lastGood = t; $('st').classList.remove('err'); $('st').textContent = '';
-  startAt = t; au.src = q.sa; au.playbackRate = vrate;
+  startAt = t; au.src = saSrc(q); au.playbackRate = vrate; saAhead();
   $('t').textContent = q.t; $('s').textContent = 'Summary · recorded voice · ' + sub(q, i);
   $('seek').value = 0; $('pos').textContent = f(startAt); $('len').textContent = '0:00';
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: q.t, artist: 'Summary · ' + q.s, artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (e) {} }
@@ -441,7 +450,9 @@ function loadSA(q, go, t){
   if (go) au.play().catch(() => { $('play').textContent = '▶'; });
 }
 function jumpSA(d){
-  const q = Q[i], ss = (q && q.ss) || []; if (!ss.length) return;
+  const q = Q[i], ss = (q && q.ss) || [];
+  // No paragraph marks, or already in the last paragraph: move 15 s instead (it used to jump back to the start).
+  if (!ss.length || (d > 0 && paraAt(q, au.currentTime) >= ss.length - 1)) { sk(d * 15); return; }
   let k = paraAt(q, au.currentTime);
   if (d < 0 && au.currentTime - ss[k] > 3) d = 0;   // back once: start of this paragraph; again: the one before
   k = Math.max(0, Math.min(ss.length - 1, k + d)); au.currentTime = ss[k] + (k ? 0.05 : 0); sumK = k; showPara();
@@ -962,10 +973,12 @@ function renderPL(){
 function nextSection(){
   if (!PL || !Array.isArray(PL.secs)) return false;
   const k = PL.secs.findIndex(x => x[0] === PL.cur); if (k < 0) return false;
-  for (let n = k + 1; n < PL.secs.length; n++) {
-    const sec = PL.secs[n];
-    if (sec[2] === 0 || sec[2] === false) return false;               // videos: the audio part of the Playlist is over
-    if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // empty, or too big to carry
+  // Dec 5, 2026: sections after this one first, then back around from the top (Daily news → Podcasts); video sections are passed over.
+  let big = null;
+  for (let m = 1; m < PL.secs.length; m++) {
+    const n = (k + m) % PL.secs.length, sec = PL.secs[n];
+    if (sec[2] === 2 && !big) big = sec[1];
+    if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // videos, empty, or too big to carry
     let items; try { items = toItems(sec[3]); } catch (e) { continue; }
     const f = items.findIndex(q => !(q.id && H.has(q.id)));
     if (f < 0) continue;
@@ -979,6 +992,7 @@ function nextSection(){
     $('st').textContent = 'Now playing ' + sec[1] + '.';
     return true;
   }
+  if (big) setTimeout(() => { $('st').textContent = big + ' was too big to bring along. Tap its ▶ Play in your queue.'; }, 0);
   return false;
 }
 function switchTo(key){
