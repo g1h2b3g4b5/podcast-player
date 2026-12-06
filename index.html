@@ -973,18 +973,46 @@ function renderPL(){
     box.appendChild(dt);
   });
 }
+// Slim rows (Dec 5, 2026): the queue now sends the other sections without their summary text (slot 7 is the number 1
+// instead of the paragraphs), because with the text the Playlist copy was often too long for the link and then no
+// section could be switched to at all. The text is fetched here from a/<id>.json, in the background as soon as the
+// list arrives, and once more at the switch for anything still missing.
+const slimRow = r => Array.isArray(r) && r[7] === 1;
+const hydJob = {}, hydTried = new Set();
+function hydrate(sec){
+  if (!sec || !Array.isArray(sec[3])) return Promise.resolve();
+  if (hydJob[sec[0]]) return hydJob[sec[0]];
+  const rows = sec[3].filter(slimRow); if (!rows.length) return Promise.resolve();
+  let n = 0;
+  const one = async () => { while (n < rows.length) { const r = rows[n++]; try {
+    const res = await fetch('a/' + encodeURIComponent(r[0]) + '.json'); if (!res.ok) continue;
+    const j = await res.json(); if (j && Array.isArray(j.sm) && j.sm.length) r[7] = j.sm; } catch (e) {} } };
+  return hydJob[sec[0]] = Promise.all([one(), one(), one(), one()]).then(() => { ls.set('pp-pl', PL); }).finally(() => { delete hydJob[sec[0]]; });
+}
+async function hydrateAll(){
+  if (!PL || !Array.isArray(PL.secs)) return;
+  const k = Math.max(0, PL.secs.findIndex(x => x[0] === PL.cur));
+  for (let m = 1; m < PL.secs.length; m++) { const sec = PL.secs[(k + m) % PL.secs.length]; if (sec[2] === 1 || sec[2] === true) await hydrate(sec); }
+}
 // Keep going (Dec 2, 2026): when the last episode of a section ends, the next audio section of the Playlist starts
-// right here, in Playlist order, without going back to the queue. It stops at the first section of videos
-// (Full YouTube videos) or when no audio section with something unheard is left.
+// right here, in Playlist order, without going back to the queue. Video sections are passed over; it stops when no
+// audio section with something unheard is left.
 function nextSection(){
   if (!PL || !Array.isArray(PL.secs)) return false;
   const k = PL.secs.findIndex(x => x[0] === PL.cur); if (k < 0) return false;
-  // Dec 5, 2026: sections after this one first, then back around from the top (Daily news → Podcasts); video sections are passed over.
+  // Dec 5, 2026: sections after this one first, then back around from the top (Daily news → Podcasts).
   let big = null;
   for (let m = 1; m < PL.secs.length; m++) {
     const n = (k + m) % PL.secs.length, sec = PL.secs[n];
     if (sec[2] === 2 && !big) big = sec[1];
     if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // videos, empty, or too big to carry
+    if (!sec[3].some(r => !(r[0] && H.has(r[0])))) continue;   // all heard
+    if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
+      // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
+      hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…';
+      hydrate(sec).then(() => { if (!nextSection()) { wantPlay = false; au.pause(); $('st').textContent = 'All done. Every episode in this list is finished.'; } });
+      return true;
+    }
     let items; try { items = toItems(sec[3]); } catch (e) { continue; }
     const f = items.findIndex(q => !(q.id && H.has(q.id)));
     if (f < 0) continue;
@@ -1001,14 +1029,16 @@ function nextSection(){
   if (big) setTimeout(() => { $('st').textContent = big + ' was too big to bring along. Tap its ▶ Play in your queue.'; }, 0);
   return false;
 }
-function switchTo(key){
+async function switchTo(key){
   // The section being left keeps the order it has now, for switching back to it.
   const cs = PL.secs.find(x => x[0] === PL.cur);
   if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, n) => [q.id, n])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
   try { savePos(); } catch (e) {}
+  const ns = PL.secs.find(x => x[0] === key);
+  if (ns && Array.isArray(ns[3]) && ns[3].some(slimRow)) { $('st').textContent = 'Loading ' + ns[1] + '…'; await hydrate(ns); }
   ls.set('pp-pl', PL); ls.set('pp-switch', key); location.reload();
 }
-renderList(); renderPL();
+renderList(); renderPL(); hydrateAll();
 if (Q.length) load(i, false, startAt);
 else $('s').textContent = 'Open your Listening Queue and tap ▶ Play all to load your podcasts here.';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
