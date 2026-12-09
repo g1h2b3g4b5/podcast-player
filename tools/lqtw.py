@@ -1,7 +1,11 @@
 """Listening Queue tweets: a daily read-aloud of the posts of the X accounts Ryan follows (Tweets section).
 
 Used by the "Listening Queue tweets (daily)" scheduled task, which downloads into DIR:
-  DIR/config/xAccts.json   {list: [{h: handle, name?}]}      (edited in the queue's Sources tab)
+  DIR/config/xAccts.json   {list: [{h: handle, name?, top?, own?, mins?}]}      (edited in the queue's Sources tab)
+      top: at most this many posts a day (the most-liked; own: his own posts' share, default 0.7).
+      mins: at most this many minutes of listening a day (Ryan, Dec 8 2026). The posts with the most interactions
+            (likes, reposts, quotes and replies) are kept until the time is used up, counting everything that is read:
+            the quoted posts, picture descriptions and interpretations. Takes the place of top when both are set.
   DIR/feed/tw.json          {items: [...], seen: {handle: [ids]}, last: {handle: iso}}
 
   python3 -I lqtw.py fetch DIR
@@ -192,6 +196,21 @@ def snippet(c):
     return 'the one beginning: ' + ' '.join(w[:12]).rstrip('.,;:') + ('...' if len(w) > 12 else '')
 
 
+def score(t):
+    """Interactions on a post: likes, reposts, quotes and replies (Ryan, Dec 8 2026)."""
+    return sum(int(t.get(k) or 0) for k in ('likes', 'retweets', 'reposts', 'quotes', 'replies'))
+
+
+def est_secs(t, heard):
+    """A rough length, before pictures are described and interpretations written, used to choose which posts to prepare."""
+    words, q, n = 0, t, 0
+    while q and n < 4:
+        if str(q.get('id')) not in heard:
+            words += len((q.get('text') or '').split()) + 12 + 25 * len(media_of(q))
+        q, n = q.get('quote'), n + 1
+    return (words * 1.5 + 10) / WPM * 60     # x1.5: room for the interpretation
+
+
 def fetch(D):
     """No redundancy across accounts (Ryan, Dec 1 2026): a post is read in full only once. A plain repost of a post
     already read (in any account's list today, or in the last few days) is dropped and does not take one of the
@@ -214,8 +233,9 @@ def fetch(D):
         last = lqart.pdate((feed.get('last') or {}).get(h.lower())) or NOW - dt.timedelta(hours=FIRST_HOURS)
         seen = set((feed.get('seen') or {}).get(h.lower()) or [])
         top = int(a.get('top') or 0) if isinstance(a, dict) else 0
+        mins = float(a.get('mins') or 0) if isinstance(a, dict) else 0.0
         try:
-            raw = timeline(h, last - dt.timedelta(hours=1), seen, *((12, 260) if top else ()))
+            raw = timeline(h, last - dt.timedelta(hours=1), seen, *((12, 260) if (top or mins) else ()))
         except Exception as e:
             errors[h] = str(e)[:140]
             continue
@@ -233,7 +253,18 @@ def fetch(D):
         # Busy accounts (Ryan, Nov 29): the day's most-liked posts, about 70% his own (quote and thread posts count as
         # his) and 30% reposts, a repost ranked by the likes of the post he reposted; short of one kind, the other fills.
         n_own = min(len(own), round(top * float(a.get('own', 0.7)))) if top else len(own)
-        A.append({'h': h, 'name': name, 'raw': raw, 'own': own, 'rps': rps, 'top': top, 'n_own': n_own, 'keep': []})
+        if mins:
+            # Time limit (Ryan, Dec 8 2026): own posts and reposts together, most interactions first, until about
+            # 1.3 times the minutes are chosen; build() then trims to the minutes with the real spoken length.
+            pick, t = [], 0.0
+            for p in sorted(cand, key=lambda p: score(p['t']), reverse=True):
+                if t >= mins * 60 * 1.3:
+                    break
+                pick.append(p)
+                t += est_secs(p['t'], heard)
+            own, rps = [p for p in pick if not p['repost']], [p for p in pick if p['repost']]
+            top, n_own = 0, len(own)
+        A.append({'h': h, 'name': name, 'raw': raw, 'own': own, 'rps': rps, 'top': top, 'n_own': n_own, 'keep': [], 'mins': mins})
 
     def build_item(x, p):
         h, name, t = x['h'], x['name'], p['t']
@@ -250,7 +281,7 @@ def fetch(D):
                 c['heard'] = dict(prior, same=prior.get('in') == name)
             else:
                 heard[c['id']] = {'n': c['name'], 'in': name, 's': snippet(c), 'd': day, 'item': str(t.get('id'))}
-        x['keep'].append({'k': p['k'], 'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch})
+        x['keep'].append({'k': p['k'], 'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch, 'score': score(t)})
 
     # 2. each account's own posts first, so a post is read in full under the account that wrote it
     for x in A:
@@ -297,6 +328,8 @@ def fetch(D):
                         except Exception:
                             m['file'] = None
         out[x['h']] = {'name': x['name'], 'items': items, 'all': [str(p['t'].get('id')) for p in x['raw']], 'top': x['top'], 'of': len(x['raw'])}
+        if x['mins']:
+            out[x['h']]['mins'] = x['mins']
     for h in partial:
         errors.setdefault(h, 'X stopped answering partway; only the newest posts were read')
     for v in heard.values():
@@ -389,6 +422,57 @@ def posts(D):
     print(f'posts: {len(out)} (list in {D}/posts.json, write {D}/interp.json as {{key: interpretation or ""}})')
 
 
+def head(a, ct):
+    n = len(a['items'])
+    out = f'{a["name"]} on X, {n} post{"s" if n != 1 else ""} from {ct.strftime("%A")}, {ct.strftime("%B")} {ct.day}'
+    if a.get('mins') and a.get('of', 0) > n:
+        m = a['mins']
+        return out + f', the ones with the most interactions of {a["of"]}, kept to about {m:g} minute{"s" if m != 1 else ""}.'
+    return out + (f', his most-liked of {a["of"]}.' if a.get('top') else '.')
+
+
+def item_paras(name, it, desc, interp, h):
+    out = [re.sub(r'\s+', ' ', x).strip() for x in spoken(name, it, desc, h)]
+    note = re.sub(r'\s+', ' ', str(interp.get(it['id']) or '')).strip()
+    if note:
+        out.append('Interpretation: ' + note.removeprefix('Interpretation:').strip())
+    return out
+
+
+def fit(data, desc, interp, heard, ct):
+    """Accounts with a time limit (mins): keep the posts with the most interactions whose full spoken length (quoted
+    posts, pictures and interpretation included) fits in the minutes, then read them oldest first. The best one is
+    always kept, even if it is longer. A post dropped here is no longer "already heard": another account's list that
+    builds on it reads it in full instead of pointing to it."""
+    dropped = set()
+    for h, a in data['accts'].items():
+        if not a.get('mins') or not a['items']:
+            continue
+        budget = a['mins'] * 60 - len(head(dict(a, of=a['of'] + 1), ct).split()) / WPM * 60
+        cost = {id(it): (len(' '.join(item_paras(a['name'], it, desc, interp, h)).split()) + 2) / WPM * 60 for it in a['items']}
+        keep, used = set(), 0.0
+        for it in sorted(a['items'], key=lambda i: i.get('score', 0), reverse=True):
+            if used + cost[id(it)] <= budget or not keep:
+                keep.add(id(it))
+                used += cost[id(it)]
+        for it in a['items']:
+            if id(it) not in keep:
+                dropped.update(c['id'] for c in it['chain'] if not c.get('heard'))
+        a['items'] = [it for it in a['items'] if id(it) in keep]
+    if not dropped:
+        return
+    still = {c['id'] for a in data['accts'].values() for it in a['items'] for c in it['chain'] if not c.get('heard')}
+    dropped -= still
+    for k in dropped:
+        heard.pop(k, None)
+    for a in data['accts'].values():
+        for it in a['items']:
+            for c in it['chain']:
+                if c.get('heard') and c['id'] in dropped:
+                    c.pop('heard')
+                    heard.setdefault(c['id'], {'n': c['name'], 'in': a['name'], 's': snippet(c), 'd': ct.strftime('%Y-%m-%d')})
+
+
 def build(D):
     data = json.load(open(f'{D}/tw.json'))
     desc = lqart.load(f'{D}/desc.json', {}) or {}
@@ -400,6 +484,8 @@ def build(D):
     live = {(a.get('h') if isinstance(a, dict) else str(a)).strip().lstrip('@').lower() for a in ((lqart.load(f'{D}/config/xAccts.json', {}) or {}).get('list') or [])}
     writes, items = [], [it for it in (feed.get('items') or []) if (NOW - (lqart.pdate(it.get('pub')) or NOW)).days < KEEP_DAYS and str(it.get('x') or '').lower() in live]
     seen, last = dict(feed.get('seen') or {}), dict(feed.get('last') or {})
+    heard = data.get('heard') or feed.get('heard') or {}
+    fit(data, desc, interp, heard, ct)
     for h, a in data['accts'].items():
         seen[h.lower()] = (list(a['all']) + list(seen.get(h.lower()) or []))[:400]
         last[h.lower()] = data['at']
@@ -409,14 +495,11 @@ def build(D):
         iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{day}'.encode()).hexdigest()[:14]
         if any(x['id'] == iid for x in items):
             iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{data["at"]}'.encode()).hexdigest()[:14]   # a second run the same day
-        paras = [f'{name} on X, {len(a["items"])} post{"s" if len(a["items"]) != 1 else ""} from {ct.strftime("%A")}, {ct.strftime("%B")} {ct.day}' + (f', his most-liked of {a["of"]}.' if a.get('top') else '.')]
+        paras = [head(a, ct)]
         for k, it in enumerate(a['items']):
             if k:
                 paras.append('Next post.')
-            paras += [re.sub(r'\s+', ' ', x).strip() for x in spoken(name, it, desc, h)]
-            note = re.sub(r'\s+', ' ', str(interp.get(it['id']) or '')).strip()
-            if note:
-                paras.append('Interpretation: ' + note.removeprefix('Interpretation:').strip())
+            paras += item_paras(name, it, desc, interp, h)
         n, t, rows = lqart.words(paras), 0.0, []
         for x in paras:
             rows.append([round(t), x])
@@ -430,7 +513,7 @@ def build(D):
     os.makedirs(f'{D}/out', exist_ok=True)
     json.dump(writes, open(f'{D}/tbatch.json', 'w'))
     errs = data.get('errors') or {}
-    json.dump({'items': sorted(items, key=lambda x: x.get('pub') or ''), 'seen': seen, 'last': last, 'heard': data.get('heard') or feed.get('heard') or {}, 'errors': errs, 'updated': ISO(NOW)}, open(f'{D}/out/tw.json', 'w'))
+    json.dump({'items': sorted(items, key=lambda x: x.get('pub') or ''), 'seen': seen, 'last': last, 'heard': heard, 'errors': errs, 'updated': ISO(NOW)}, open(f'{D}/out/tw.json', 'w'))
     missing = [i['key'] for i in (lqart.load(f'{D}/img.json', []) or []) if not (desc.get(i['key']) or '').strip()]
     print(f'read-alouds: {len(writes) // 2} | batch: {D}/tbatch.json | feed: {D}/out/tw.json | pictures without a description: {len(missing)} | errors: {errs or "none"}')
 
