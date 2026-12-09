@@ -667,25 +667,84 @@ def finalize(D):
 
 VOICE_URL = 'https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-lessac-medium.tar.gz'
 GAP = 0.7           # seconds of silence between paragraphs
+AUDIO_TAG = '&c=0'  # on every recording's address: this file has no chime of its own (the player adds one)
 
 
-def chime(path, rate):
-    """A two-note rising chime written to path; returns its length in seconds. It opens every summary
-    recording, before the spoken title, so it is plain where one summary ends and the next begins
-    (Ryan, Nov 27 2026). Quiet lead-in, two bell-like notes (E5 then A5), then a short pause."""
-    import wave, math, struct
-    out = [0.0] * int(rate * 0.45)
-    for hz, dur in ((659.26, 0.20), (880.0, 0.55)):
-        n = int(rate * dur)
-        for k in range(n):
-            t = k / rate
-            env = min(1.0, t / 0.008) * math.exp(-t * 5.0) * min(1.0, (n - k) / (rate * 0.02))
-            out.append(0.38 * env * (math.sin(2 * math.pi * hz * t) + 0.25 * math.sin(4 * math.pi * hz * t)))
-    out += [0.0] * int(rate * 0.55)
-    with wave.open(path, 'wb') as f:
-        f.setnchannels(1); f.setsampwidth(2); f.setframerate(rate)
-        f.writeframes(b''.join(struct.pack('<h', int(max(-1.0, min(1.0, x)) * 32767)) for x in out))
-    return len(out) / rate
+_ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
+_TENS = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split()
+
+
+def _words(n):
+    """A whole number (0 to 999 trillion) in words: 1889 -> 'one thousand eight hundred eighty-nine'."""
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        return _TENS[n // 10] + ('-' + _ONES[n % 10] if n % 10 else '')
+    if n < 1000:
+        return _ONES[n // 100] + ' hundred' + (' ' + _words(n % 100) if n % 100 else '')
+    for size, name in ((10 ** 12, 'trillion'), (10 ** 9, 'billion'), (10 ** 6, 'million'), (1000, 'thousand')):
+        if n >= size:
+            return _words(n // size) + ' ' + name + (' ' + _words(n % size) if n % size else '')
+    return str(n)
+
+
+def _year(n):
+    """A year the way people say it: 1889 'eighteen eighty-nine', 1905 'nineteen oh five', 1900 'nineteen hundred',
+    2005 'two thousand five', 2026 'twenty twenty-six'."""
+    hi, lo = divmod(n, 100)
+    if 2000 <= n < 2010:
+        return _words(n)
+    if lo == 0:
+        return _words(hi) + ' hundred'
+    return _words(hi) + ' ' + ('oh ' + _ONES[lo] if lo < 10 else _words(lo))
+
+
+def _plural(w):
+    """'eighty' -> 'eighties', 'hundred' -> 'hundreds' (for decades: 1980s, '90s)."""
+    return w[:-1] + 'ies' if w.endswith('y') else w + 's'
+
+
+def _num(txt):
+    """A number as written ('1,889', '83.3') in words; the decimals are read digit by digit."""
+    whole, _, frac = txt.replace(',', '').partition('.')
+    out = _words(int(whole or 0))
+    return out + (' point ' + ' '.join(_ONES[int(d)] for d in frac) if frac else '')
+
+
+def spoken(text):
+    """Rewrites numbers so the voice reads them naturally (Ryan, Dec 8 2026: years came out as 'one thousand eight
+    hundred eighty-nine'). The voice (Piper with espeak) reads every bare number as a count and '$1,889' as
+    'dollar one thousand...'. Handles money, decades and years; other numbers are left to the voice."""
+    scale = r'(?:\s+(thousand|million|billion|trillion))?'
+    def money(m):
+        whole, frac, big = m.group(1), m.group(2), m.group(3)
+        if big:
+            return _num(whole + (frac or '')) + ' ' + big + ' dollars'
+        n = int(whole.replace(',', ''))
+        out = _words(n) + (' dollar' if n == 1 else ' dollars')
+        if frac and len(frac) == 3 and frac != '.00':
+            c = int(frac[1:])
+            out += ' and ' + _words(c) + (' cent' if c == 1 else ' cents')
+        elif frac and len(frac) != 3:
+            out = _num(whole + frac) + ' dollars'
+        return out
+    text = re.sub(r'\$\s?(\d[\d,]*)(\.\d+)?' + scale + r'\b', money, text)
+    # Decades: 1980s -> nineteen eighties, 1900s -> nineteen hundreds, 2000s -> two thousands, '90s -> nineties.
+    def decade(m):
+        y = int(m.group(1))
+        w = _year(y) if y % 1000 else _words(y)
+        return _plural(w)
+    text = re.sub(r'(?<![\d,.])(1[1-9]\d0|20\d0)[\u2019\']?s\b', decade, text)
+    text = re.sub(r'(?<![\w\d])[\u2019\'](\d)0s\b', lambda m: _plural(_TENS[int(m.group(1))]), text)
+    # Year ranges with a dash: 1914-1918 or 1914\u20131918 -> 'nineteen fourteen to nineteen eighteen'.
+    text = re.sub(r'(?<![\d,.$\-/:])\b(1[1-9]\d\d|20\d\d)\s?[-\u2013\u2014]\s?(1[1-9]\d\d|20\d\d)\b(?![\d,]\d|\.\d|%|[\-/:]\d)',
+                  lambda m: _year(int(m.group(1))) + ' to ' + _year(int(m.group(2))), text)
+    # Years: a lone four-digit number from 1100 to 2099 (not part of a larger number, a decimal, an amount or a code).
+    text = re.sub(r'(?<![\d,.$\-/:])\b(1[1-9]\d\d|20\d\d)\b(?![\d,]\d|\.\d|%|[\-/:]\d)',
+                  lambda m: _year(int(m.group(1))), text)
+    # 'a eighty-three million dollars' -> 'an eighty-three million dollars'
+    text = re.sub(r'\b([Aa]) (?=(?:eight|eleven|eighteen)\b|eighty\b|eighty-)', r'\1n ', text)
+    return text
 
 
 def ensure_voice():
@@ -703,27 +762,20 @@ def ensure_voice():
 
 
 def say_one(voice, iid, paras, outdir):
-    """Reads the paragraphs into outdir/<id>.mp3; returns (paragraph start seconds, total seconds)."""
+    """Reads the paragraphs into outdir/<id>.mp3; returns (paragraph start seconds, total seconds, hash).
+    Dec 8 2026 (Ryan): no chime in the file any more. The podcast player plays its own chime between items, so the
+    break is there even when a recording is missing and the phone's voice reads instead. Files made this way are
+    marked with &c=0 on their address (see AUDIO_TAG), so the player knows not to expect a chime inside them."""
     import wave, hashlib, tempfile
     tmp = tempfile.mkdtemp()
     starts, t, wavs, rate = [], 0.0, [], 22050
     for j, x in enumerate(paras):
         w = f'{tmp}/{j}.wav'
         with wave.open(w, 'wb') as f:
-            voice.synthesize_wav(x, f)
+            voice.synthesize_wav(spoken(x), f)
         with wave.open(w) as f:
             rate = f.getframerate(); d = f.getnframes() / rate
-        if j == 0:
-            # The chime belongs to the first paragraph, which still starts at 0; later starts move by its length.
-            lead = f'{tmp}/chime.wav'
-            with wave.open(w) as f:
-                ch1 = f.getnchannels() == 1 and f.getsampwidth() == 2
-            if ch1:
-                starts.append(0.0); wavs.append(lead); t += chime(lead, rate)
-            else:
-                starts.append(0.0)
-        else:
-            starts.append(round(t, 2))
+        starts.append(round(t, 2))
         wavs.append(w); t += d + GAP
     lst = f'{tmp}/list.txt'
     gap = f'{tmp}/gap.wav'
@@ -731,11 +783,11 @@ def say_one(voice, iid, paras, outdir):
     with open(lst, 'w') as f:
         for j, w in enumerate(wavs):
             f.write(f"file '{w}'\n")
-            if j < len(wavs) - 1 and not w.endswith('/chime.wav'):
+            if j < len(wavs) - 1:
                 f.write(f"file '{gap}'\n")
     os.makedirs(outdir, exist_ok=True)
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '48k', f'{outdir}/{iid}.mp3'], check=True)
-    h = hashlib.sha1(('chime1 ' + ' '.join(paras)).encode()).hexdigest()[:8]
+    h = hashlib.sha1(('nochime1 ' + ' '.join(paras)).encode()).hexdigest()[:8]
     return starts, round(t - GAP, 1), h
 
 
@@ -785,7 +837,7 @@ def speak(D):
             if not w['data'].get('full'):   # full read-alouds of blog posts get no intro
                 paras = with_intro(D, w['doc_id'], paras, w['data'])
             ss, sd, h = say_one(voice, w['doc_id'], paras, out)
-            w['data'].update({'sa': f"a/{w['doc_id']}.mp3?v={h}", 'ss': ss, 'sd': sd})
+            w['data'].update({'sa': f"a/{w['doc_id']}.mp3?v={h}{AUDIO_TAG}", 'ss': ss, 'sd': sd})
             done += 1
         json.dump(writes, open(bf, 'w'))
     ups = []
@@ -802,7 +854,7 @@ def speak(D):
             paras = with_intro(D, iid, paras, doc)
         ss, sd, h = say_one(voice, iid, paras, out)
         ups.append({'op': 'update', 'collection': 'deep', 'doc_id': iid, 'if_version': ver,
-                    'data': {'sa': f'a/{iid}.mp3?v={h}', 'ss': ss, 'sd': sd}})
+                    'data': {'sa': f'a/{iid}.mp3?v={h}{AUDIO_TAG}', 'ss': ss, 'sd': sd}})
         done += 1
     files = []
     for b in range(0, len(ups), 40):

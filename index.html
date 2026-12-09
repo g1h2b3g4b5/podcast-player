@@ -335,7 +335,7 @@ function finishNext(){
   const q = Q[i]; if (!q) return;
   if (q.id && !H.has(q.id)) { H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); fxPrune(); }
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
-  if (k < Q.length) { load(k, true); window.scrollTo(0, 0); }
+  if (k < Q.length) chimeThen(Q[k], () => { load(k, true); window.scrollTo(0, 0); });
   else if (!nextSection()) { au.pause(); mark(); $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 $('fn').onclick = () => {
@@ -360,8 +360,8 @@ function advance(){
   if (advancing) return; advancing = true; setTimeout(() => { advancing = false; }, 2500);
   clearTimeout(retryTimer); heard();
   if (i < Q.length - 1) {
-    load(i + 1, true);
-    au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; });
+    const k = i + 1;
+    chimeThen(Q[k], () => { load(k, true); au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; }); });
   } else if (!nextSection()) { wantPlay = false; $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 au.onended = () => (inSeg && segV === 's') ? segDone() : advance();
@@ -433,6 +433,32 @@ const useSummary = q => !!(sumOf(q) && !(q && q.sg) && (synth || q.sa) && (!q.a 
 const saFail = new Set();
 let inSA = false;
 const useSA = q => useSummary(q) && !!q.sa && !saFail.has(q.id);
+// ---- Chime between items (Dec 8, 2026, Ryan): the player plays it itself, so the break is there even when a
+// recording is missing and the phone's voice reads instead. Recordings made since then have no chime inside them
+// (their address carries &c=0); older ones do, so for those the player stays quiet to avoid two chimes.
+const CHIME = (() => {
+  const r = 22050, out = [];
+  for (let k = 0; k < r * 0.12; k++) out.push(0);
+  [[659.26, 0.20], [880.0, 0.55]].forEach(([hz, dur]) => { const n = Math.floor(r * dur);
+    for (let k = 0; k < n; k++) { const t = k / r, env = Math.min(1, t / 0.008) * Math.exp(-t * 5) * Math.min(1, (n - k) / (r * 0.02));
+      out.push(0.38 * env * (Math.sin(2 * Math.PI * hz * t) + 0.25 * Math.sin(4 * Math.PI * hz * t))); } });
+  for (let k = 0; k < r * 0.4; k++) out.push(0);
+  const b = new Uint8Array(44 + out.length * 2), v = new DataView(b.buffer), w = (o, s2) => [...s2].forEach((c, j) => b[o + j] = c.charCodeAt(0));
+  w(0, 'RIFF'); v.setUint32(4, 36 + out.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, out.length * 2, true);
+  out.forEach((x, k) => v.setInt16(44 + k * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+})();
+const chA = new Audio(CHIME); chA.preload = 'auto';
+const chimeInside = q => !!(q && q.sa && useSA(q) && !(q.sg && q.a) && !/[?&]c=0(&|$)/.test(q.sa));
+function chimeThen(q, fn){
+  let done = false, tm = null;
+  const go = () => { if (done) return; done = true; clearTimeout(tm); chA.onended = chA.onerror = null; fn(); };
+  if (chimeInside(q)) { go(); return; }
+  tm = setTimeout(go, 4000);   // never wait on the chime: if it cannot play, move on anyway
+  chA.onended = go; chA.onerror = go;
+  try { chA.currentTime = 0; const pr = chA.play(); if (pr && pr.catch) pr.catch(go); } catch (e) { go(); }
+}
 const SAB = {}, saJob = {};
 const saSrc = q => (q && SAB[q.sa]) || (q && q.sa);
 function saGet(url){
@@ -494,9 +520,11 @@ function speakPara(k, from){
   sumK = k; saveSum(); showPara();
   synth.cancel();
   const off = from > 0 && from < sm[sumK][1].length ? from : 0; sumChar = off;
-  const u = new SpeechSynthesisUtterance(sm[sumK][1].slice(off)); utt = u;
+  // Dec 8, 2026: like the recordings, the phone's voice starts with the title and source.
+  const head = sumK === 0 && off === 0 ? introOf(q, sm) : '';
+  const u = new SpeechSynthesisUtterance(head + sm[sumK][1].slice(off)); utt = u;
   sawBoundary = false; spokeAt = Date.now(); spokeFrom = off;
-  u.onboundary = e => { if (utt === u && e.name !== 'sentence') { sawBoundary = true; sumChar = off + (e.charIndex || 0); } };
+  u.onboundary = e => { if (utt === u && e.name !== 'sentence') { sawBoundary = true; sumChar = off + Math.max(0, (e.charIndex || 0) - head.length); } };
   const vo = voice(); if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = 'en-US';
   u.rate = vrate;
   u.onend = () => { if (utt !== u || !inSum || !speaking) return; if (sumK < sm.length - 1) speakPara(sumK + 1); else sumDone(); };
@@ -505,6 +533,11 @@ function speakPara(k, from){
   synth.speak(u);
   sil.play().catch(() => {});
   if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {}
+}
+function introOf(q, sm){
+  const t = String(q.t || '').replace(/\s+/g, ' ').trim(), s = String(q.s || '').trim();
+  if (!t || String(sm[0][1] || '').slice(0, 30).toLowerCase().includes(t.slice(0, 20).toLowerCase())) return '';
+  return t + (s ? ', from ' + s : '') + '. ';
 }
 function resumeSum(){ if (!inSum) return; $('st').textContent = ''; speakPara(sumK, sumChar); }
 // Where the voice is in the paragraph: from its word events, or (if this phone's voice sends none) estimated from
@@ -544,7 +577,7 @@ function jumpPara(d){ const sm = sumOf(Q[i]); if (!sm) return; sumChar = 0; sumK
 function sumDone(){
   pauseSum(); heard();
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
-  if (k < Q.length) { load(k, true); window.scrollTo(0, 0); }
+  if (k < Q.length) chimeThen(Q[k], () => { load(k, true); window.scrollTo(0, 0); });
   else if (!nextSection()) { $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
 function toEpisode(at){
@@ -1022,8 +1055,7 @@ function nextSection(){
     Q = items; PL.cur = sec[0];
     ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
     renderList(); renderPL();
-    load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0);
-    $('st').textContent = 'Now playing ' + sec[1] + '.';
+    chimeThen(Q[f], () => { load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0); $('st').textContent = 'Now playing ' + sec[1] + '.'; });
     return true;
   }
   if (big) setTimeout(() => { $('st').textContent = big + ' was too big to bring along. Tap its ▶ Play in your queue.'; }, 0);
