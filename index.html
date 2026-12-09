@@ -114,6 +114,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <button id="fn" class="fn">✓ Finished · next episode</button>
   <button id="sr" class="sr" hidden>📝 Summarize instead · next episode</button>
   <button id="fr" class="sr" hidden>📖 Read in full instead · next</button>
+  <button id="ps" class="sr" hidden>📝 Play the summary instead</button>
   <div id="cp" class="hint" hidden></div>
   <div class="segl" id="segl" hidden></div>
   <div class="hint" id="hint">Scroll down for the episode list; use ↑ ↓ there to change the order. Below it is the rest of your Playlist, where you can switch sections. Tap ▶ Play all in your queue to load a fresh list.</div>
@@ -134,7 +135,10 @@ const toItems = arr => arr.map(x => ({ id: x[0], t: x[1], s: x[2], a: x[3], d: x
   // ('o' original, 's' summary), gf = 1 when the first segment always starts as the original.
   sg: Array.isArray(x[9]) && Array.isArray(x[9][0]) && x[9][0].length ? x[9][0] : null, gd: Array.isArray(x[9]) && x[9][1] === 's' ? 's' : 'o', gf: Array.isArray(x[9]) && x[9][2] ? 1 : 0,
   // wl = 1: a YouTube video summary ('wl'), 0: Daily news audio summary ('dn'), 2: not marked (a list from an older queue page); for 0 and 1 its button adds the full video to the queue's "Full YouTube videos" section (Ryan, Dec 1, 2026: Daily news originals go there too).
-  wl: x[10] === 'wl' ? 1 : x[10] === 'dn' ? 0 : 2 })).filter(x => x.a || x.sm);
+  wl: x[10] === 'wl' ? 1 : x[10] === 'dn' ? 0 : 2,
+  // af = 1: an article with both versions starts as its full read-aloud instead of its summary (Ryan, Dec 8 2026: the
+  // queue's Sources tab picks this per blog; the other version is one tap away).
+  af: x[11] === 'f' ? 1 : 0 })).filter(x => x.a || x.sm);
 // Lists with read-aloud summaries arrive deflated (#z=); unpack them into the plain form before the page starts.
 const zm = location.hash.match(/[#&]z=([A-Za-z0-9_-]+)/);
 let zItems = null;
@@ -251,6 +255,7 @@ function mark(){
   $('cp').hidden = !(cfg && ob.length); $('cp').textContent = ob.length + ' finished, waiting to sync to your queue';
   if (typeof srBtn === 'function') try { srBtn(); } catch (e) {}
   if (typeof frBtn === 'function') try { frBtn(); } catch (e) {}
+  if (typeof psBtn === 'function') try { psBtn(); } catch (e) {}
   if (typeof fxShow === 'function') try { fxShow(); } catch (e) {}
   try { fnLabel(); } catch (e) {}
 }
@@ -427,7 +432,8 @@ const sil = new Audio(); sil.loop = true;
   v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
   sil.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); sil.volume = 0.01; }
 const sumOf = q => q && Array.isArray(q.sm) && q.sm.length ? q.sm : null;
-const useSummary = q => !!(sumOf(q) && !(q && q.sg) && (synth || q.sa) && (!q.a || (sumMode[q.id] !== 'ep' && (!H.has(q.id) || sumMode[q.id] === 'sd'))));
+const epMode = q => !!q && (sumMode[q.id] === 'ep' || (sumMode[q.id] == null && !!q.af && !!q.a));
+const useSummary = q => !!(sumOf(q) && !(q && q.sg) && (synth || q.sa) && (!q.a || (!epMode(q) && (!H.has(q.id) || sumMode[q.id] === 'sd'))));
 // A summary with a recorded reading (sa) plays as real audio: it keeps going in the background and on the lock screen.
 // If that file will not load, the phone's voice reads the text instead.
 const saFail = new Set();
@@ -503,7 +509,7 @@ function showPara(){
   $('sumhd').setAttribute('aria-expanded', String(sumOpen)); $('sumtx').hidden = !sumOpen;
   if (!inSA) { $('seek').max = sumTotal(sm); $('seek').value = sumBefore(sm, sumK) + sumChar; $('pos').textContent = '¶ ' + (sumK + 1); $('len').textContent = 'of ' + sm.length; }
   $('wo').hidden = !!q.a || !q.v; $('wo').disabled = WO.has(q.id); { const on = WO.has(q.id); $('wo').textContent = q.wl !== 2 ? (on ? '✓ Added to Full YouTube videos' : '＋ Add to Full YouTube videos') : (on ? '✓ Full video added to your Playlist' : '＋ Add full video to my Playlist'); } $('full').hidden = true; $('here').hidden = !q.a;
-  $('here').textContent = '▶ Play the episode from ' + f(sm[sumK][0]);
+  $('here').textContent = String(q.id || '').startsWith('b-') ? '📖 Play the whole article instead' : '▶ Play the episode from ' + f(sm[sumK][0]);
 }
 function enterSum(go){
   const q = Q[i]; inSum = true; wantPlay = false; lastGood = 0; startAt = 0; pastEnd = 0; clearTimeout(retryTimer); clearTimeout(kickTimer);
@@ -629,6 +635,16 @@ function frBtn(){
   b.disabled = !!FR[q.id];
   b.textContent = FR[q.id] ? '⏳ Full read-aloud requested · it will come back here' : '📖 Read in full instead · next';
 }
+// An article that came with both versions and is playing in full: switch to its summary right here.
+function psBtn(){
+  const q = Q[i], b = $('ps');
+  b.hidden = !(isArt(q) && q.a && sumOf(q) && !q.sg && !inSum && !inSA && (synth || q.sa));
+}
+$('ps').onclick = () => {
+  const q = Q[i]; if (!isArt(q) || !q.a || !sumOf(q)) return;
+  savePos(); sumMode[q.id] = 0; ls.set('pp-sum', sumMode); H.delete(q.id); ls.set('pp-heard', [...H].slice(-400)); delete P['S:' + q.id]; ls.set('pp-posmap', P);
+  load(i, true, 0); renderList(); $('st').textContent = 'Playing the summary. Tap “Play the whole article instead” to go back.';
+};
 function askFull(){
   const q = Q[i]; if (!isArt(q) || q.a || FR[q.id] || !loop()) return;
   savePos(); FR[q.id] = Date.now(); ls.set('pp-freq', FR); outboxAdd('f-' + q.id);
@@ -700,7 +716,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 setTimeout(pollSummaries, 3000);
 $('sumhd').onclick = () => { sumOpen = !sumOpen; ls.set('pp-sumopen', sumOpen); showPara(); };
 $('full').onclick = () => toEpisode(false);
-$('here').onclick = () => toEpisode(true);
+$('here').onclick = () => toEpisode(!String((Q[i] || {}).id || '').startsWith('b-'));
 if (synth && synth.onvoiceschanged !== undefined) synth.onvoiceschanged = () => {};
 // ---- Lining up segmented episodes. Hosts that insert ads (Megaphone) hand out a different file on every download,
 // with ad breaks of other lengths, so the segment times measured by the summary run do not fit the copy this phone
@@ -963,7 +979,7 @@ function renderList(){
     const a = document.createElement('span'); a.textContent = q.t; const b = document.createElement('small'); b.textContent = q.s + (rel(q) ? ' · ' + rel(q) : '') + (q.d ? ' · ' + f(q.d) : '');
     box.append(a, b);
     if (isSeg(q)) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\u2702 ' + q.sg.length + ' segments'; b.appendChild(tg); }
-    else if (q.sm && !q.sg && !H.has(q.id) && sumMode[q.id] !== 'ep') { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\ud83d\udd0a summary'; b.appendChild(tg); }
+    else if (q.sm && !q.sg && !H.has(q.id) && !epMode(q)) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\ud83d\udd0a summary'; b.appendChild(tg); }
     else if (SR[q.id]) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\u23f3 summary coming'; b.appendChild(tg); }
     const up = document.createElement('button'); up.className = 'mv'; up.textContent = '↑'; up.setAttribute('aria-label', 'Move up'); up.disabled = k === 0;
     const dn = document.createElement('button'); dn.className = 'mv'; dn.textContent = '↓'; dn.setAttribute('aria-label', 'Move down'); dn.disabled = k === Q.length - 1;
