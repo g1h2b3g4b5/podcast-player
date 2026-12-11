@@ -273,7 +273,7 @@ function load(k, go, t){
   $('drive').classList.remove('sum'); $('sumbox').hidden = true; labels(false);
   if (!q.a) { $('st').textContent = ''; $('t').textContent = q.t; $('s').textContent = sub(q, i); mark(); return; }
   if (t == null) t = resumeAt(q);
-  clearTimeout(retryTimer); tries = 0; pastEnd = 0; wantPlay = !!go; lastGood = t || 0; $('st').classList.remove('err');
+  clearTimeout(retryTimer); tries = 0; pastEnd = 0; heardSec = 0; lastTU = -1; wantPlay = !!go; lastGood = t || 0; $('st').classList.remove('err');
   startAt = t || 0; au.src = q.a; au.playbackRate = rate;
   $('t').textContent = q.t; $('s').textContent = sub(q, i);
   $('seek').value = 0; $('pos').textContent = f(startAt); $('len').textContent = q.d ? f(q.d) : '0:00';
@@ -360,8 +360,23 @@ au.onpause = () => { $('play').textContent = fxWait && wantPlay ? '❚❚' : '�
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
 let advancing = false, lastT = -1, stuckSince = 0;
+// Dec 11: moving on by itself needs some audio to have actually played since this item (or segment) started.
+// A recording that will not load, or a seek past the end of a copy shorter than expected, fires 'ended' or an error
+// at once; that used to chime and skip, and could skip several items in a row without playing any of them.
+let heardSec = 0, lastTU = -1;
+function noAudio(){
+  const q = Q[i]; wantPlay = false; try { au.pause(); } catch (e) {} $('play').textContent = '▶';
+  if (q && inSeg && segV !== 's') {   // the lined-up copy may be bad: drop it so ▶ fetches it again
+    const x = FX[q.id]; if (x && x.url) { try { URL.revokeObjectURL(x.url); } catch (e) {} if (q.sg0) q.sg = q.sg0; }
+    delete FX[q.id]; caches.open(AC).then(c => c.delete(fxKey(q.id))).catch(() => {});
+    segStart(false);
+  } else if (q && !inSum) load(i, false);
+  $('st').classList.add('err');
+  $('st').textContent = 'This ' + (inSeg ? 'part' : 'episode') + ' stopped before any of it played, so it was not skipped. Tap ▶ to try again, or ⏭ to skip it.';
+}
 function nearEnd(){ const d = au.duration || (Q[i] && Q[i].d) || 0; const t = au.currentTime || lastGood || 0; return d > 0 && t > 0 && d - t < Math.max(45, d * 0.02); }
 function advance(){
+  if (heardSec < 3) { noAudio(); return; }
   if (advancing) return; advancing = true; setTimeout(() => { advancing = false; }, 2500);
   clearTimeout(retryTimer); heard();
   if (i < Q.length - 1) {
@@ -397,6 +412,7 @@ au.onerror = () => {
 };
 au.onloadedmetadata = () => { au.playbackRate = curRate(); if (startAt && (inSeg || startAt < (au.duration || 0) - 5)) au.currentTime = startAt; startAt = 0; if (inSeg) { segUI(); return; } $('seek').max = Math.floor(au.duration || 0); $('len').textContent = f(au.duration); };
 au.ontimeupdate = () => {
+  if (!au.paused && !au.seeking) { const ct = au.currentTime; if (lastTU >= 0 && ct > lastTU && ct - lastTU < 2) heardSec += ct - lastTU; lastTU = ct; }
   if (inSeg) { segTick(); return; }
   $('seek').value = Math.floor(au.currentTime); $('pos').textContent = f(au.currentTime); if (au.currentTime > 0) lastGood = au.currentTime;
   if (inSA) { const k = paraAt(Q[i], au.currentTime); if (k !== sumK) { sumK = k; showPara(); } }
@@ -406,7 +422,7 @@ au.ontimeupdate = () => {
   else pastEnd = 0;
   if (Date.now() - lastSave > 5000) { lastSave = Date.now(); savePos(); }
 };
-au.onseeking = () => { pastEnd = 0; };
+au.onseeking = () => { pastEnd = 0; lastTU = -1; };
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); else { syncSession(); flush(); } });
 flush();
 if ('mediaSession' in navigator) { try { const m = navigator.mediaSession;
@@ -479,7 +495,7 @@ function loadSA(q, go, t){
   inSA = true; inSum = false;
   $('drive').classList.add('sum'); $('sumbox').hidden = false; labels(true);
   t = t === 0 ? 0 : (P['S:' + q.id] || 0);
-  clearTimeout(retryTimer); tries = 0; pastEnd = 0; wantPlay = !!go; lastGood = t; $('st').classList.remove('err'); $('st').textContent = '';
+  clearTimeout(retryTimer); tries = 0; pastEnd = 0; heardSec = 0; lastTU = -1; wantPlay = !!go; lastGood = t; $('st').classList.remove('err'); $('st').textContent = '';
   startAt = t; au.src = saSrc(q); au.playbackRate = vrate; saAhead();
   $('t').textContent = q.t; $('s').textContent = 'Summary · recorded voice · ' + sub(q, i);
   $('seek').value = 0; $('pos').textContent = f(startAt); $('len').textContent = '0:00';
@@ -861,7 +877,7 @@ function loadSeg(q, go){
 function segStart(go){
   const q = Q[i], st = segSt(q), g = q.sg[segK]; st.k = segK; saveSeg();
   segV = segMode(q, segK);
-  clearTimeout(retryTimer); tries = 0; pastEnd = 0; wantPlay = !!go; $('st').classList.remove('err');
+  clearTimeout(retryTimer); tries = 0; pastEnd = 0; heardSec = 0; lastTU = -1; wantPlay = !!go; $('st').classList.remove('err');
   // The original plays from this phone's own lined-up copy of the episode; until that is ready, wait (see fxGet).
   if (segV !== 's' && !FX[q.id]) {
     fxWait = q.id; if (!au.paused) au.pause(); $('play').textContent = wantPlay ? '❚❚' : '▶';
