@@ -940,10 +940,11 @@ function segToggle(k){
 }
 function segAll(v){ const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q), was = segMode(q, segK); q.sg.forEach((g, k) => { st.m[k] = v; }); saveSeg(); if (was !== v) segStart(wantPlay || !au.paused); else segUI(); }
 function segGo(k){ const q = Q[i]; if (!inSeg || !q || k < 0 || k >= q.sg.length) return; segK = k; segStart(true); window.scrollTo(0, 0); }
-// ⏮/⏭ segment: back restarts this segment, or goes to the one before when you are within its first seconds.
+// ⏮/⏭ segment: back goes to the start of the segment before (Ryan, Dec 14 2026: it used to restart this one unless you
+// were in its first 4 seconds). On the first segment it restarts it. −30s and the list below still rewind or restart.
 function segJump(d){
-  const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q), into = au.currentTime - segBase();
-  if (d < 0) { delete st.o[segK]; delete st.s[segK]; if (into < 4 && segK > 0) { segK--; delete st.o[segK]; delete st.s[segK]; } segStart(wantPlay || !au.paused); }
+  const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q);
+  if (d < 0) { delete st.o[segK]; delete st.s[segK]; if (segK > 0) { segK--; delete st.o[segK]; delete st.s[segK]; } segStart(wantPlay || !au.paused); }
   else if (segK < q.sg.length - 1) { segK++; segStart(wantPlay || !au.paused); }
 }
 function segUI(){
