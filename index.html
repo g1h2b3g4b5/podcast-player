@@ -267,9 +267,17 @@ function setRate(r){ rate = r; au.playbackRate = r; ls.set('pp-rate', r); mark()
 // Summaries have their own reading speed (0.5x to 2x). A change picks up from the last word spoken, not the paragraph start.
 let vrate = +ls.get('pp-vrate', 0.9) || 0.9, sumChar = 0, sawBoundary = false, spokeAt = 0, spokeFrom = 0;
 function setVRate(r){ vrate = Math.round(Math.max(0.5, Math.min(2, r)) * 10) / 10; ls.set('pp-vrate', vrate); if (inSA || segS()) au.playbackRate = vrate; mark(); if (inSum && speaking) { notePlace(); speakPara(sumK, sumChar); } }
-const sk = n => { if (toLocal()) { startAt = Math.max(0, startAt + n); return; } const d = au.duration || 1e9; au.currentTime = Math.max(0, Math.min(d - 1, au.currentTime + n)); };
+const sk = n => { if (toLocal()) { startAt = Math.max(0, startAt + n); showAt(startAt); return; } const d = au.duration || 1e9, t = Math.max(0, Math.min(d - 1, au.currentTime + n)); au.currentTime = t; showAt(t); };
 // A jump to a place (the slider, the lock screen): on the saved copy when there is one.
-const seekTo = t => { if (toLocal()) startAt = Math.max(0, t); else au.currentTime = t; };
+const seekTo = t => { if (toLocal()) startAt = Math.max(0, t); else au.currentTime = t; showAt(t); };
+// Dec 14 2026 (still 1-2 s of lag on the phone): the screen and the lock screen show a press at once instead of
+// waiting for the audio to report back; the audio itself follows as fast as the phone allows.
+function showAt(t){
+  if (inSum) return; const b = inSeg ? segBase() : 0, x = Math.max(0, t - b);
+  $('seek').value = Math.floor(x); $('pos').textContent = f(x);
+  if ('mediaSession' in navigator) try { const d = au.duration; if (d && isFinite(d)) navigator.mediaSession.setPositionState({ duration: d, playbackRate: au.playbackRate || 1, position: Math.max(0, Math.min(t, d)) }); } catch (e) {}
+}
+function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {} }
 function load(k, go, t){
   i = k; const q = Q[i]; if (!q) return;
   stopSum(); inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
@@ -325,7 +333,7 @@ function recover(){
 }
 let pausedAt = 0, kickTimer = null;
 function playNow(){
-  if (!Q.length) return; wantPlay = true;
+  if (!Q.length) return; wantPlay = true; showPlaying(true);
   if (fxWait) { $('play').textContent = '❚❚'; fxShow(); return; }   // starts by itself once the episode is lined up
   if (toLocal()) { kick(); return; }   // a copy saved on the phone since this started streaming: play from it
   // After a long pause Android may have frozen the page or the stream link may be stale, so reload at the saved spot.
@@ -343,7 +351,7 @@ function kick(){
     if (wantPlay && (au.paused || au.readyState < 3)) { recover(); }
   }, 6000);
 }
-$('play').onclick = () => { if (!Q.length) return; if (fxWait) { wantPlay = !wantPlay; $('play').textContent = wantPlay ? '❚❚' : '▶'; fxShow(); return; } if (inSum) { speaking ? pauseSum() : resumeSum(); return; } au.paused ? playNow() : (wantPlay = false, au.pause()); };
+$('play').onclick = () => { if (!Q.length) return; if (fxWait) { wantPlay = !wantPlay; $('play').textContent = wantPlay ? '❚❚' : '▶'; fxShow(); return; } if (inSum) { speaking ? pauseSum() : resumeSum(); return; } au.paused ? playNow() : (wantPlay = false, showPlaying(false), au.pause()); };
 function finishNext(){
   const q = Q[i]; if (!q) return;
   if (q.id && !H.has(q.id)) { H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); fxPrune(); }
@@ -363,7 +371,7 @@ $('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPar
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
-au.onplaying = () => { fxAhead(); saAhead(); keepSoon(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
+au.onplaying = () => { fxAhead(); saAhead(); keepSoon(); dlShow(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
 au.onpause = () => { $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
@@ -436,7 +444,7 @@ au.onseeking = () => { pastEnd = 0; lastTU = -1; };
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); else { syncSession(); flush(); } });
 flush();
 if ('mediaSession' in navigator) { try { const m = navigator.mediaSession;
-  m.setActionHandler('play', () => inSum ? resumeSum() : playNow()); m.setActionHandler('pause', () => { if (inSum) { pauseSum(); return; } wantPlay = false; au.pause(); });
+  m.setActionHandler('play', () => inSum ? resumeSum() : playNow()); m.setActionHandler('pause', () => { if (inSum) { pauseSum(); return; } wantPlay = false; showPlaying(false); au.pause(); });
   m.setActionHandler('nexttrack', () => $('next').onclick()); m.setActionHandler('previoustrack', () => $('prev').onclick());
   m.setActionHandler('seekforward', () => inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30)); m.setActionHandler('seekbackward', () => inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30));
   try { m.setActionHandler('seekto', d => { if (d && d.seekTime != null) { if (inSum || inSA || segS()) au.currentTime = d.seekTime; else seekTo(d.seekTime); } }); } catch (e) {} } catch (e) {} }
@@ -912,7 +920,7 @@ async function keepAhead(){
       const id = ids.find(x => !LOC[x] && !(kpBad.has(x) && Date.now() - kpBad.get(x) < 600000));
       if (!id || !navigator.onLine) break;
       const q = Q.find(x => x.id === id);
-      try { setLoc(id, await keepFetch(q)); kpBad.delete(id); if (q === Q[i] && au.paused && !wantPlay) toLocal(); } catch (e) { if (!(e && e.same)) kpBad.set(id, Date.now()); }   // same: it was only checked for fxGet; save it now
+      try { setLoc(id, await keepFetch(q)); kpBad.delete(id); if (q === Q[i]) toLocal(); } catch (e) { if (!(e && e.same)) kpBad.set(id, Date.now()); }   // same: it was only checked for fxGet; save it now
       mark();
     }
   } finally { keeping = false; dlShow(); }
@@ -926,6 +934,8 @@ function dlShow(){
   let t = ids.length ? '⤓ On this phone: ' + have + ' of the next ' + ids.length + (ids.length === 1 ? ' episode' : ' episodes') : '';
   if (t && now) t += ' · saving the next one, ' + dlPct[now] + '%';
   if (t && bad && !now) t += ' · ' + bad + ' could not be saved and will stream' + (navigator.onLine ? '' : ' (no signal)');
+  const q = Q[i], src = au.getAttribute('src') || '';
+  if (q && !inSum && src) t = (src.startsWith('blob:') ? 'Playing from the phone' : 'Streaming' + (dlPct[q.id] != null ? ' until it is saved (' + dlPct[q.id] + '%)' : '')) + (t ? ' · ' + t.replace('⤓ ', '') : '');
   el.textContent = t; el.hidden = !t;
 }
 // On opening: the copies already on the phone, then anything still missing.
