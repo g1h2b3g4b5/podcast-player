@@ -272,8 +272,13 @@ const sk = n => { if (toLocal()) { startAt = Math.max(0, startAt + n); showAt(st
 const seekTo = t => { if (toLocal()) startAt = Math.max(0, t); else au.currentTime = t; showAt(t); };
 // Dec 14 2026 (still 1-2 s of lag on the phone): the screen and the lock screen show a press at once instead of
 // waiting for the audio to report back; the audio itself follows as fast as the phone allows.
+// Dec 15 2026: how long the player itself takes from a press to audio being ready (shown under the controls), to tell
+// a slow page or file apart from delay after it (the phone's sound output, Bluetooth).
+let pressAt = 0, lastLag = null;
+const pressed = () => { pressAt = performance.now(); };
+function pressDone(){ if (!pressAt) return; lastLag = (performance.now() - pressAt) / 1000; pressAt = 0; try { dlShow(); } catch (e) {} }
 function showAt(t){
-  if (inSum) return; const b = inSeg ? segBase() : 0, x = Math.max(0, t - b);
+  pressed(); if (inSum) return; const b = inSeg ? segBase() : 0, x = Math.max(0, t - b);
   $('seek').value = Math.floor(x); $('pos').textContent = f(x);
   if ('mediaSession' in navigator) try { const d = au.duration; if (d && isFinite(d)) navigator.mediaSession.setPositionState({ duration: d, playbackRate: au.playbackRate || 1, position: Math.max(0, Math.min(t, d)) }); } catch (e) {}
 }
@@ -333,7 +338,7 @@ function recover(){
 }
 let pausedAt = 0, kickTimer = null;
 function playNow(){
-  if (!Q.length) return; wantPlay = true; showPlaying(true);
+  if (!Q.length) return; wantPlay = true; showPlaying(true); if (au.paused) pressed();
   if (fxWait) { $('play').textContent = '❚❚'; fxShow(); return; }   // starts by itself once the episode is lined up
   if (toLocal()) { kick(); return; }   // a copy saved on the phone since this started streaming: play from it
   // After a long pause Android may have frozen the page or the stream link may be stale, so reload at the saved spot.
@@ -371,7 +376,7 @@ $('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPar
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
-au.onplaying = () => { fxAhead(); saAhead(); keepSoon(); dlShow(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
+au.onplaying = () => { pressDone(); fxAhead(); saAhead(); keepSoon(); dlShow(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
 au.onpause = () => { $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
@@ -452,7 +457,7 @@ function syncSession(){ if (!('mediaSession' in navigator)) return; try {
   navigator.mediaSession.playbackState = au.paused ? 'paused' : 'playing';
   if (au.duration && isFinite(au.duration)) navigator.mediaSession.setPositionState({ duration: au.duration, playbackRate: au.playbackRate || 1, position: Math.min(au.currentTime || 0, au.duration) });
 } catch (e) {} }
-au.onseeked = syncSession; au.ondurationchange = syncSession; au.onratechange = syncSession;
+au.onseeked = () => { syncSession(); if (!au.paused || !wantPlay) pressDone(); }; au.ondurationchange = syncSession; au.onratechange = syncSession;
 // ---- Read-aloud summaries. An item with a summary starts in summary mode: the phone's voice reads one paragraph
 // at a time (about one per 5-10 minutes of episode). Finishing the summary counts as hearing the episode.
 // Full episode / Play from here switch to the real audio (videos open on YouTube instead).
@@ -936,6 +941,7 @@ function dlShow(){
   if (t && bad && !now) t += ' · ' + bad + ' could not be saved and will stream' + (navigator.onLine ? '' : ' (no signal)');
   const q = Q[i], src = au.getAttribute('src') || '';
   if (q && !inSum && src) t = (src.startsWith('blob:') ? 'Playing from the phone' : 'Streaming' + (dlPct[q.id] != null ? ' until it is saved (' + dlPct[q.id] + '%)' : '')) + (t ? ' · ' + t.replace('⤓ ', '') : '');
+  if (t && lastLag != null) t += ' · last press ready in ' + lastLag.toFixed(1) + ' s';
   el.textContent = t; el.hidden = !t;
 }
 // On opening: the copies already on the phone, then anything still missing.
