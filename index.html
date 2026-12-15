@@ -854,13 +854,15 @@ function fxAhead(){
 }
 // ---- Saved copies (Ryan, Dec 14 2026: ▶, ❚❚ and the skips took 4-5 seconds, because every episode streamed: each skip
 // asked the podcast's server for that spot again, and ▶ after a pause of over 90 seconds reloaded the whole stream).
-// The next five unfinished episodes that will play their own audio (not a summary) are downloaded, one at a time, into
+// The one playing and the next five unfinished episodes after it that will play their own audio (not a summary) are downloaded, one at a time, into
 // this phone's 'pp-audio' cache and play from there, so the controls only move within a file on the phone. A copy is
 // dropped once its episode is finished, leaves the list or falls out of the next five. A host that does not allow
 // saving, no signal or no room: that episode streams as before. Segmented episodes line up the same saved copy.
 const KEEP = 5, kpJob = {}, dlPct = {}, kpBad = new Map();   // kpBad: id -> when saving it failed (tried again after 10 minutes)
 const playsOrig = q => !!(q && q.id && q.a && !H.has(q.id) && (isSeg(q) ? q.sg.some((x, n) => segMode(q, n) === 'o') : !useSummary(q)));
-function keepIds(){ const out = []; for (let k = Math.max(0, i); k < Q.length && out.length < KEEP; k++) if (playsOrig(Q[k])) out.push(Q[k].id); return out; }
+// The five after the one playing skip episodes already heard; the one playing is kept too until it is finished.
+function nextIds(){ const out = []; for (let k = Math.max(0, i) + 1; k < Q.length && out.length < KEEP; k++) if (playsOrig(Q[k])) out.push(Q[k].id); return out; }
+function keepIds(){ return (playsOrig(Q[i]) ? [Q[i].id] : []).concat(nextIds()); }
 const audioType = (q, ct) => /^(audio|video)\//i.test(ct || '') ? ct : /\.m4a(\?|$)/i.test(q.a) ? 'audio/mp4' : 'audio/mpeg';
 // The saved copy of q as a Blob (read from the phone, so it is not held in memory), downloading it first when needed.
 // same: when the host's file is exactly that many bytes, stop and throw { same: 1 } instead of downloading (see fxGet).
@@ -934,7 +936,7 @@ addEventListener('online', () => { kpBad.clear(); keepSoon(); });
 // Shown under the controls: how many of the next five are on the phone.
 function dlShow(){
   const el = $('dl'); if (!el) return;
-  const ids = keepIds(), have = ids.filter(x => LOC[x] || (FX[x] && FX[x].url)).length, now = ids.find(x => dlPct[x] != null && !LOC[x]);
+  const ids = nextIds(), have = ids.filter(x => LOC[x] || (FX[x] && FX[x].url)).length, now = keepIds().find(x => dlPct[x] != null && !LOC[x]);
   const bad = ids.filter(x => !LOC[x] && kpBad.has(x)).length;
   let t = ids.length ? '⤓ On this phone: ' + have + ' of the next ' + ids.length + (ids.length === 1 ? ' episode' : ' episodes') : '';
   if (t && now) t += ' · saving the next one, ' + dlPct[now] + '%';
