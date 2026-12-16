@@ -277,7 +277,10 @@ const seekTo = t => { if (toLocal()) startAt = Math.max(0, t); else au.currentTi
 // Dec 15 2026: how long the player itself takes from a press to audio being ready (shown under the controls), to tell
 // a slow page or file apart from delay after it (the phone's sound output, Bluetooth).
 let pressAt = 0, lastLag = null;
-const pressed = () => { pressAt = performance.now(); };
+// Timed from the finger touching the button (not from when the page got to it), so a busy page would show up too.
+let touchAt = 0;
+document.addEventListener('pointerdown', e => { if (e.target && e.target.closest && e.target.closest('.grid button')) touchAt = e.timeStamp || performance.now(); }, true);
+const pressed = () => { const now = performance.now(); pressAt = touchAt && now - touchAt < 2000 ? touchAt : now; touchAt = 0; };
 function pressDone(){ if (!pressAt) return; lastLag = (performance.now() - pressAt) / 1000; pressAt = 0; try { dlShow(); } catch (e) {} }
 function showAt(t){
   pressed(); if (inSum) return; const b = inSeg ? segBase() : 0, x = Math.max(0, t - b);
