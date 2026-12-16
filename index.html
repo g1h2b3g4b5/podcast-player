@@ -117,6 +117,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <button id="ps" class="sr" hidden>📝 Play the summary instead</button>
   <div id="cp" class="hint" hidden></div>
   <div id="dl" class="hint" hidden></div>
+  <div class="hint"><label><input type="checkbox" id="fsp"> Faster sound on the phone speaker (turn off if sound stops when the screen is off)</label></div>
   <div class="segl" id="segl" hidden></div>
   <div class="hint" id="hint">Scroll down for the episode list; use ↑ ↓ there to change the order. Below it is the rest of your Playlist, where you can switch sections. Tap ▶ Play all in your queue to load a fresh list.</div>
 </div>
@@ -125,7 +126,8 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 <audio id="au" preload="auto"></audio>
 <script type="module">
 // The episode list arrives in the link's #fragment (never sent to any server) and is kept on this phone.
-const $ = id => document.getElementById(id), au = $('au');
+const $ = id => document.getElementById(id);
+let au = $('au');   // let: the faster sound route can swap in a fresh element (see Faster sound)
 const R = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const ls = { get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -338,7 +340,7 @@ function recover(){
 }
 let pausedAt = 0, kickTimer = null;
 function playNow(){
-  if (!Q.length) return; wantPlay = true; showPlaying(true); if (au.paused) pressed();
+  if (!Q.length) return; wantPlay = true; showPlaying(true); if (au.paused) pressed(); warm();
   if (fxWait) { $('play').textContent = '❚❚'; fxShow(); return; }   // starts by itself once the episode is lined up
   if (toLocal()) { kick(); return; }   // a copy saved on the phone since this started streaming: play from it
   // After a long pause Android may have frozen the page or the stream link may be stale, so reload at the saved spot.
@@ -933,6 +935,54 @@ async function keepAhead(){
   } finally { keeping = false; dlShow(); }
 }
 addEventListener('online', () => { kpBad.clear(); keepSoon(); });
+
+// ---- Faster sound (Ryan, Dec 15 2026: the player is ready in under half a second, but the sound still started and
+// stopped a second or two late on the phone speaker). Android sends a normal audio element through its media output,
+// which starts and stops slowly. With this on, an episode playing from a copy on the phone (or the player's own summary
+// audio) goes through a Web Audio output asked to be fast instead. Audio from another site cannot go that way (it would
+// play silent), so for a stream the element is swapped for a fresh one on the normal output. If the fast output stops
+// (for example with the screen off), the episode moves back to the normal output. The switch under the controls turns it off.
+let fastOn = ls.get('pp-fastsnd', true) !== false, actx = null;
+const AX = window.AudioContext || window.webkitAudioContext;
+const isLocal = s => { try { return s.startsWith('blob:') || new URL(s, location.href).origin === location.origin; } catch (e) { return false; } };
+// Started or woken from a press (the phone only allows that from a press).
+function warm(){
+  try { if (!AX || !fastOn) return; if (!actx) { actx = new AX({ latencyHint: 'interactive' }); actx.onstatechange = checkSound; } if (actx.state !== 'running') actx.resume().then(route, () => {}); } catch (e) { actx = null; }
+}
+function route(){
+  if (!AX || inSum) return;
+  const src = au.getAttribute('src') || ''; if (!src) return;
+  const local = isLocal(src);
+  if (au.__cap && (!fastOn || !local)) { swapEl(); return; }
+  if (!au.__cap && fastOn && local && actx && actx.state === 'running') {
+    try { const n = actx.createMediaElementSource(au); n.connect(actx.destination); au.__cap = 1; } catch (e) {}
+  }
+  silSync(); dlShow();
+}
+// The fast output stopped while the episode plays: wake it, or move the episode back to the normal output.
+function checkSound(){
+  if (!au.__cap || au.paused || !actx || actx.state === 'running') return;
+  actx.resume().catch(() => {});
+  setTimeout(() => { if (au.__cap && !au.paused && actx.state !== 'running') swapEl(); }, 600);
+}
+const AU_ON = ['onplay', 'onplaying', 'onpause', 'onended', 'onerror', 'onloadedmetadata', 'ontimeupdate', 'onseeking', 'onseeked', 'ondurationchange', 'onratechange', 'onloadstart'];
+// A fresh audio element on the normal output, carrying on from the same file, spot, speed and play state.
+function swapEl(){
+  const o = au, n = document.createElement('audio'), src = o.getAttribute('src'), t = o.currentTime, go = !o.paused, r = o.playbackRate;
+  n.preload = 'auto'; for (const k of AU_ON) { n[k] = o[k]; o[k] = null; }
+  try { o.pause(); o.removeAttribute('src'); o.load(); } catch (e) {}
+  if (o.replaceWith) { o.removeAttribute('id'); n.id = 'au'; o.replaceWith(n); }
+  au = n; if (!inSum) sil.pause();
+  if (src) { if (!startAt && t) startAt = t; au.src = src; au.playbackRate = r; if (go) au.play().catch(() => {}); }
+  dlShow();
+}
+// While the fast output plays, the silent loop keeps the lock screen controls attached.
+function silSync(){ if (inSum) return; if (au.__cap && !au.paused) sil.play().catch(() => {}); else sil.pause(); }
+{ const op = au.onplaying, pa = au.onpause;
+  au.onplaying = () => { op(); route(); checkSound(); };
+  au.onpause = () => { pa(); silSync(); };
+  au.onloadstart = route; }
+{ const b = $('fsp'); if (b) { b.checked = fastOn; b.onchange = () => { fastOn = b.checked; ls.set('pp-fastsnd', fastOn); if (fastOn) warm(); route(); }; } }
 // Shown under the controls: how many of the next five are on the phone.
 function dlShow(){
   const el = $('dl'); if (!el) return;
@@ -943,6 +993,7 @@ function dlShow(){
   if (t && bad && !now) t += ' · ' + bad + ' could not be saved and will stream' + (navigator.onLine ? '' : ' (no signal)');
   const q = Q[i], src = au.getAttribute('src') || '';
   if (q && !inSum && src) t = (src.startsWith('blob:') ? 'Playing from the phone' : 'Streaming' + (dlPct[q.id] != null ? ' until it is saved (' + dlPct[q.id] + '%)' : '')) + (t ? ' · ' + t.replace('⤓ ', '') : '');
+  if (t && au.__cap) t += ' · faster sound on';
   if (t && lastLag != null) t += ' · last press ready in ' + lastLag.toFixed(1) + ' s';
   el.textContent = t; el.hidden = !t;
 }
