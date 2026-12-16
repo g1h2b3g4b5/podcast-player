@@ -25,7 +25,7 @@ input[type=range]{width:100%;height:34px;margin:0;accent-color:var(--ac)}
 .time{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:var(--mu);font-variant-numeric:tabular-nums;margin-top:-6px}
 .time b{color:var(--fg);font-size:17px}
 .lf{text-align:center;font-size:14px;color:var(--mu);font-variant-numeric:tabular-nums;white-space:pre-line;min-height:18px}
-.grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.5fr 1fr 1fr 1fr 1fr;gap:10px;min-height:480px}
+.grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.5fr 1fr 1fr 1fr 1fr;gap:10px;min-height:max(340px,min(480px,calc(100svh - 336px)))}
 button{font:inherit;border:0;background:var(--bt);color:var(--fg);border-radius:18px;font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(0,0,0,.08);-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 button:active{filter:brightness(.85);transform:scale(.97)}
 #play{grid-column:1/-1;background:var(--ac);color:var(--on);font-size:60px}
@@ -34,7 +34,9 @@ button:active{filter:brightness(.85);transform:scale(.97)}
 .spd span{font-size:44px}.spd small{font-size:15px;font-weight:600;color:var(--mu)}
 .st{text-align:center;font-size:14px;font-weight:600;color:var(--ok);min-height:20px}
 .cp{width:100%;min-height:64px;font-size:21px}.cp.ok{background:var(--ac);color:var(--on)}
-.fn{width:100%;min-height:72px;font-size:23px;color:var(--ok);box-shadow:inset 0 0 0 2px var(--ok)}
+/* Dec 16, 2026 (Ryan: easy to hit while driving): Finished is a tall, solid bar that stays at the bottom edge of the
+   screen while the controls are showing, instead of an outlined button under them. The grid gives up the room. */
+.fn{width:100%;min-height:104px;padding:8px 14px;font-size:28px;line-height:1.15;background:var(--ok);color:var(--on);position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:4;box-shadow:0 0 0 8px var(--bg),0 6px 18px rgba(0,0,0,.28)}
 .sr{width:100%;min-height:56px;font-size:18px;color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac)}
 .sr:disabled{opacity:.6}
 .st.err{color:#b23a24}
@@ -63,7 +65,7 @@ li.fin .lt span{text-decoration:line-through;color:var(--mu)}li.sv .lt small::af
 .sumbar{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .sumbar button{font-size:19px;min-height:60px;border-radius:14px;background:var(--bg);box-shadow:inset 0 0 0 2px var(--ac);color:var(--ac)}
 .sumbar button.one{grid-column:1/-1}
-.drive.sum .grid{min-height:300px;grid-template-rows:1.3fr 1fr 1fr 1fr}.drive.sum #b150,.drive.sum #f150{display:none}
+.drive.sum .grid{min-height:max(232px,min(300px,calc(100svh - 545px)));grid-template-rows:1.3fr 1fr 1fr 1fr}.drive.sum #b150,.drive.sum #f150{display:none}
 .drive.sum #back,.drive.sum #fwd,.drive.sum #b150,.drive.sum #f150{font-size:24px}
 li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);margin-left:4px}
 .segbox{background:var(--bt);border-radius:18px;padding:12px 14px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
@@ -82,11 +84,14 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 .sgv.s{color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac)}
 .drive.seg #b150,.drive.seg #f150{font-size:22px}
 /* Segmented episodes: the segment box takes room, so shrink the button grid to keep ✓ Finished on screen. */
-.drive.seg .grid{flex:0 0 auto;min-height:0;height:max(270px,calc(100svh - 420px));grid-template-rows:1.3fr 1fr 1fr 1fr 1fr;gap:8px}
+.drive.seg .grid{flex:0 0 auto;min-height:0;height:max(250px,calc(100svh - 468px));grid-template-rows:1.3fr 1fr 1fr 1fr 1fr;gap:8px}
 .drive.seg #play{font-size:44px}.drive.seg #prev,.drive.seg #next{font-size:32px}.drive.seg #back,.drive.seg #fwd{font-size:26px}
 .drive.seg .spd span{font-size:30px}.drive.seg .spd small{font-size:12px}
 .drive.seg .segbox{padding:10px 12px}.drive.seg .seghd{margin-bottom:8px}.drive.seg .sgt{min-height:52px;font-size:18px}
-.drive.seg .fn{min-height:60px;font-size:21px}
+.drive.seg .fn{min-height:92px;font-size:25px}
+/* Short screens: smaller symbols so the grid can give the Finished bar its room. */
+@media(max-height:720px){.grid{min-height:300px}#play{font-size:44px}#prev,#next{font-size:34px}button{font-size:26px}.spd span{font-size:30px}.spd small{font-size:13px}.fn{min-height:88px;font-size:25px}.drive.seg .fn{min-height:80px;font-size:22px}}
+@media(max-height:850px){.drive.sum #play{font-size:48px}.drive.sum #prev,.drive.sum #next{font-size:36px}.drive.sum .spd span{font-size:32px}.drive.sum .spd small{font-size:13px}}
 .empty{margin:auto;text-align:center;color:var(--mu);max-width:32ch;font-size:15px}
 </style>
 </head>
