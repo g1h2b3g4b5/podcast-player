@@ -24,6 +24,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.35 system-ui,-app
 input[type=range]{width:100%;height:34px;margin:0;accent-color:var(--ac)}
 .time{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:var(--mu);font-variant-numeric:tabular-nums;margin-top:-6px}
 .time b{color:var(--fg);font-size:17px}
+.lf{text-align:center;font-size:14px;color:var(--mu);font-variant-numeric:tabular-nums;white-space:pre-line;min-height:18px}
 .grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.5fr 1fr 1fr 1fr 1fr;gap:10px;min-height:480px}
 button{font:inherit;border:0;background:var(--bt);color:var(--fg);border-radius:18px;font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(0,0,0,.08);-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 button:active{filter:brightness(.85);transform:scale(.97)}
@@ -94,6 +95,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <div class="hd"><div><h1 id="t">No episodes yet</h1><p id="s"></p></div><a id="ask" class="ct ask" href="https://claude.ai/new" target="_blank" rel="noopener" aria-label="Ask Claude about this episode">✦</a><button id="ct" class="ct" aria-label="Copy episode title">⧉</button></div>
   <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position">
   <div class="time"><span id="pos">0:00</span><b id="rt">1×</b><span id="len">0:00</span></div>
+  <div class="lf" id="lf"></div>
   <div class="sumbox" id="sumbox" hidden>
     <button class="sumhd" id="sumhd" type="button" aria-expanded="false" aria-controls="sumtx">Summary</button>
     <div class="sumtx" id="sumtx" hidden></div>
@@ -263,6 +265,7 @@ function mark(){
   if (typeof psBtn === 'function') try { psBtn(); } catch (e) {}
   if (typeof fxShow === 'function') try { fxShow(); } catch (e) {}
   try { fnLabel(); } catch (e) {}
+  try { leftShow(); } catch (e) {}
   if (typeof keepSoon === 'function') try { keepSoon(); dlShow(); } catch (e) {}
 }
 function setRate(r){ rate = r; au.playbackRate = r; ls.set('pp-rate', r); mark(); }
@@ -437,6 +440,7 @@ au.onerror = () => {
 };
 au.onloadedmetadata = () => { au.playbackRate = curRate(); if (startAt && (inSeg || startAt < (au.duration || 0) - 5)) au.currentTime = startAt; startAt = 0; if (inSeg) { segUI(); return; } $('seek').max = Math.floor(au.duration || 0); $('len').textContent = f(au.duration); };
 au.ontimeupdate = () => {
+  try { if (Date.now() - lfAt > 15000) leftShow(); } catch (e) {}
   if (!au.paused && !au.seeking) { const ct = au.currentTime; if (lastTU >= 0 && ct > lastTU && ct - lastTU < 2) heardSec += ct - lastTU; lastTU = ct; }
   if (inSeg) { segTick(); return; }
   $('seek').value = Math.floor(au.currentTime); $('pos').textContent = f(au.currentTime); if (au.currentTime > 0) lastGood = au.currentTime;
@@ -1176,7 +1180,8 @@ function renderPL(){
     const left = can ? rows.filter(r => !H.has(r[0])).length : rows.length;
     const dt = document.createElement('details'), sm = document.createElement('summary');
     const b = document.createElement('b'); b.textContent = name;
-    const c = document.createElement('i'); c.textContent = cur ? 'Playing now' : String(can ? left : rows.length); if (cur) c.className = 'now';
+    let tl = ''; try { const r = can && !cur && left ? lfSec(sec) : null; if (r && r[0] + r[1] >= 30) tl = ' · ' + lfHM(r[0] + r[1]) + (r[2] ? '+' : ''); } catch (e) {}
+    const c = document.createElement('i'); c.textContent = cur ? 'Playing now' : String(can ? left : rows.length) + tl; if (cur) c.className = 'now';
     sm.append(b, c); dt.appendChild(sm);
     if (cur) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'This is the list above.'; dt.appendChild(p); }
     else if (!rows.length) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'Nothing here.'; dt.appendChild(p); }
@@ -1255,6 +1260,85 @@ async function switchTo(key){
   const ns = PL.secs.find(x => x[0] === key);
   if (ns && Array.isArray(ns[3]) && ns[3].some(slimRow)) { $('st').textContent = 'Loading ' + ns[1] + '…'; await hydrate(ns); }
   ls.set('pp-pl', PL); ls.set('pp-switch', key); location.reload();
+}
+// ---- Time left (Dec 16, 2026, Ryan): a readout under the time row of how much listening is left in this list, and in
+// the whole Playlist when other audio sections came along with it. Finished items count as nothing; a started one counts
+// from where you are. Episodes count at their real length; summaries at the length of their recording, worked out from
+// the text at the reader's usual pace (about 17 characters a second), since the list does not carry that length.
+// "at your speeds" divides episodes by the episode speed and summaries by the voice speed. A "+" means some items'
+// lengths are not known (an episode with no length, or a section too big to come along).
+const LF_CPS = 17.3, lfSm = new Map();
+let lfAt = 0, lfPL = null;
+const lfHM = s => { const m = Math.round(Math.max(0, s) / 60), h = Math.floor(m / 60); return h ? h + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm'; };
+const lfTxt = p => String((Array.isArray(p) ? p[1] : p) || '').length;
+function lfSum(q){   // seconds in this item's summary recording
+  const key = q.id || q.t; if (lfSm.has(key)) return lfSm.get(key);
+  const sm = sumOf(q), ss = Array.isArray(q.ss) && q.ss.length ? q.ss : null; let v = 0;
+  if (sm && ss && ss.length >= sm.length) v = (+ss[ss.length - 1] || 0) + lfTxt(sm[sm.length - 1]) / LF_CPS;
+  else if (sm) v = (sm.reduce((n, p) => n + lfTxt(p), 0) + (q.t || '').length + (q.s || '').length + 8) / LF_CPS;
+  else if (ss) v = (+ss[ss.length - 1] || 0) + 45;
+  if (sm) lfSm.set(key, v);
+  return v;
+}
+function lfOf(q, cur){   // -> [episode seconds left, summary seconds left, 1 when the length is not known]
+  if (!q || (q.id && H.has(q.id))) return [0, 0, 0];
+  const ct = cur ? (au.currentTime || lastGood || startAt || 0) : 0;
+  if (isSeg(q)) {
+    const st = SG[q.id] || {}, k0 = cur && inSeg ? segK : Math.max(0, Math.min(q.sg.length - 1, st.k || 0)); let e = 0, s = 0;
+    for (let k = k0; k < q.sg.length; k++) {
+      const live = cur && inSeg && k === segK, m = live ? segV : segMode(q, k), g = q.sg[k];
+      if (m === 's') { let [a, b] = segSum(q, k); if (b === Infinity) b = Math.max(a + 1, lfSum(q)); const at = live ? ct : (k === k0 && st.s && st.s[k]) || a; s += Math.max(0, b - Math.max(a, Math.min(b, at))); }
+      else { const b = segEnd(q, k); let at = g[0]; if (live) at = ct; else if (k === k0 && st.o && st.o[k]) at = st.o[k] + (st.b && st.b[k] != null ? g[0] - st.b[k] : 0); e += Math.max(0, b - Math.max(g[0], Math.min(b, at))); }
+    }
+    return [e, s, 0];
+  }
+  if (useSummary(q)) {
+    const tot = lfSum(q), sm = sumOf(q); let at = P['S:' + q.id] || 0;
+    if (cur && inSA) at = ct; else if (cur && inSum && sm) at = tot * (sumK / sm.length);
+    return [0, Math.max(0, tot - at), tot ? 0 : 1];
+  }
+  if (!q.a) return [0, 0, 0];
+  const d = cur && !inSA && !inSeg && isFinite(au.duration) && au.duration > 0 ? au.duration : q.d;
+  if (!d) return [0, 0, 1];
+  return [Math.max(0, d - (cur ? ct : (P[q.id] || 0))), 0, 0];
+}
+function lfSec(sec){   // what is left in one Playlist section; null for a section that is not audio
+  const can = sec[2] === 1 || sec[2] === true, rows = Array.isArray(sec[3]) ? sec[3] : [];
+  if (sec[2] === 2) return rows.length ? [0, 0, 1] : null;
+  if (!can) return null;
+  const v = [0, 0, 0];
+  for (const r of rows) {
+    if (!Array.isArray(r) || H.has(r[0])) continue;
+    if (slimRow(r)) {   // its summary text was left behind to save room: go by the recording's paragraph marks
+      const ss = Array.isArray(r[8]) && Array.isArray(r[8][1]) && r[8][1].length ? r[8][1] : null;
+      if (ss) v[1] += Math.max(0, (+ss[ss.length - 1] || 0) + 45 - (P['S:' + r[0]] || 0)); else v[2] = 1;
+      continue;
+    }
+    const q = toItems([r])[0]; if (!q) continue;
+    const x = lfOf(q, false); v[0] += x[0]; v[1] += x[1]; if (x[2]) v[2] = 1;
+  }
+  return v;
+}
+function lfOther(){   // the Playlist's other audio sections together, worked out at most once a minute
+  if (lfPL && Date.now() - lfPL.at < 60000 && lfPL.h === H.size) return lfPL.v;
+  let v = null;
+  if (PL && Array.isArray(PL.secs)) for (const sec of PL.secs) {
+    if (!Array.isArray(sec) || sec[0] === PL.cur) continue;
+    let r = null; try { r = lfSec(sec); } catch (e) {}
+    if (r) { v = v || [0, 0, 0]; v[0] += r[0]; v[1] += r[1]; if (r[2]) v[2] = 1; }
+  }
+  lfPL = { at: Date.now(), h: H.size, v }; return v;
+}
+function leftShow(){
+  lfAt = Date.now(); const el = $('lf'); if (!el) return;
+  if (!Q.length) { el.textContent = ''; return; }
+  const v = [0, 0, 0]; Q.forEach((q, k) => { const x = lfOf(q, k === i); v[0] += x[0]; v[1] += x[1]; if (x[2]) v[2] = 1; });
+  const er = rate || 1, vr = vrate || 1, real = v[0] + v[1], fast = v[0] / er + v[1] / vr;
+  const line = (name, a, b, plus) => a < 30 && !plus ? 'Nothing left in ' + name : lfHM(a) + (plus ? '+' : '') + ' left in ' + name + (Math.abs(a - b) >= 60 ? ' · ' + lfHM(b) + (plus ? '+' : '') + ' at your speeds' : '');
+  let t = line('this list', real, fast, v[2]);
+  const o = lfOther();
+  if (o && (o[0] + o[1] >= 30 || o[2])) t += '\n' + line('your whole Playlist', real + o[0] + o[1], fast + o[0] / er + o[1] / vr, v[2] || o[2]);
+  if (el.textContent !== t) el.textContent = t;
 }
 renderList(); renderPL(); hydrateAll();
 if (Q.length) load(i, false, startAt);
