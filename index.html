@@ -531,7 +531,7 @@ function chimeThen(q, fn){
   const job = { cancel(){ done = true; clearTimeout(tm); } };
   const go = () => { if (done) return; done = true; clearTimeout(tm); if (chimeJob === job) { chimeJob = null; chiming = false; } fn(); };
   const gap = ms => { clearTimeout(tm); tm = setTimeout(go, ms); };
-  job.go = go; chimeJob = job;
+  job.go = go; chimeJob = job; holdOn();
   try { clearTimeout(kickTimer); clearTimeout(retryTimer); if (!au.paused) au.pause(); } catch (e) {}   // the item being left goes quiet first
   if (chimeInside(q)) { gap(800); return; }   // its own chime comes 0.4 s into the recording: a short gap before it
   tm = setTimeout(go, 4500);   // never wait on the chime: if it cannot play, move on anyway
@@ -1008,9 +1008,14 @@ function swapEl(){
   dlShow();
 }
 // While the fast output plays, the silent loop keeps the lock screen controls attached.
-function silSync(){ if (inSum) return; if (au.__cap && !au.paused) sil.play().catch(() => {}); else sil.pause(); }
+function silSync(){ if (inSum) return; if ((au.__cap && !au.paused) || bridge) sil.play().catch(() => {}); else sil.pause(); }
+// Dec 16, 2026 (Ryan: at the end of a section it did not go on to the next one). Between one item and the next, nothing
+// played for a moment (and longer while the next section's text loaded), and with the screen off Android may then stop
+// letting the page start sound again. The silent loop now plays through that gap, until the next item is playing.
+let bridge = false, bridgeT = null;
+function holdOn(){ try { if (inSum) return; bridge = true; clearTimeout(bridgeT); bridgeT = setTimeout(() => { bridge = false; silSync(); }, 20000); sil.play().catch(() => {}); } catch (e) {} }
 { const op = au.onplaying, pa = au.onpause;
-  au.onplaying = () => { op(); route(); checkSound(); };
+  au.onplaying = () => { op(); if (!chiming) bridge = false; route(); silSync(); checkSound(); };
   au.onpause = () => { pa(); silSync(); };
   au.onloadstart = route; }
 { const b = $('fsp'); if (b) { b.checked = fastOn; b.onchange = () => { fastOn = b.checked; ls.set('pp-fastsnd', fastOn); if (fastOn) warm(); route(); }; } }
@@ -1260,7 +1265,7 @@ function nextSection(){
     if (!sec[3].some(r => !(r[0] && H.has(r[0])))) continue;   // all heard
     if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
       // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
-      hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…';
+      hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…'; holdOn();
       hydrate(sec).then(() => { if (!nextSection()) { wantPlay = false; au.pause(); $('st').textContent = 'All done. Every episode in this list is finished.'; } });
       return true;
     }
