@@ -24,7 +24,8 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.35 system-ui,-app
 input[type=range]{width:100%;height:34px;margin:0;accent-color:var(--ac)}
 .time{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:var(--mu);font-variant-numeric:tabular-nums;margin-top:-6px}
 .time b{color:var(--fg);font-size:17px}
-.lf{text-align:center;font-size:14px;color:var(--mu);font-variant-numeric:tabular-nums;white-space:pre-line;min-height:18px}
+.lf{display:block;width:100%;min-height:34px;margin:0;padding:4px 8px;border:0;border-radius:10px;background:transparent;text-align:center;text-align-last:center;font:inherit;font-size:16px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.lf:empty{visibility:hidden}
 .grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.5fr 1fr 1fr 1fr 1fr;gap:10px;min-height:max(340px,min(480px,calc(100svh - 336px)))}
 button{font:inherit;border:0;background:var(--bt);color:var(--fg);border-radius:18px;font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(0,0,0,.08);-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 button:active{filter:brightness(.85);transform:scale(.97)}
@@ -100,7 +101,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <div class="hd"><div><h1 id="t">No episodes yet</h1><p id="s"></p></div><a id="ask" class="ct ask" href="https://claude.ai/new" target="_blank" rel="noopener" aria-label="Ask Claude about this episode">✦</a><button id="ct" class="ct" aria-label="Copy episode title">⧉</button></div>
   <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position">
   <div class="time"><span id="pos">0:00</span><b id="rt">1×</b><span id="len">0:00</span></div>
-  <div class="lf" id="lf"></div>
+  <select class="lf" id="lf" aria-label="Listening time left"></select>
   <div class="sumbox" id="sumbox" hidden>
     <button class="sumhd" id="sumhd" type="button" aria-expanded="false" aria-controls="sumtx">Summary</button>
     <div class="sumtx" id="sumtx" hidden></div>
@@ -1352,17 +1353,22 @@ function lfOther(){   // the Playlist's other audio sections together, worked ou
   }
   lfPL = { at: Date.now(), h: H.size, v }; return v;
 }
+// Dec 16, 2026, later (Ryan: two lines with four numbers was too much): one number. By default it is everything left in
+// the whole Playlist at your speeds; the readout is a menu, so one of the other three can be picked (kept on this phone).
+const LF_KINDS = [['pf', 'whole Playlist, your speeds'], ['pr', 'whole Playlist, normal speed'], ['lf', 'this list, your speeds'], ['lr', 'this list, normal speed']];
+let lfKind = ls.get('pp-lfkind', 'pf'); if (!LF_KINDS.some(k => k[0] === lfKind)) lfKind = 'pf';
 function leftShow(){
   lfAt = Date.now(); const el = $('lf'); if (!el) return;
-  if (!Q.length) { el.textContent = ''; return; }
+  if (!Q.length) { if (el.options.length) el.innerHTML = ''; return; }
   const v = [0, 0, 0]; Q.forEach((q, k) => { const x = lfOf(q, k === i); v[0] += x[0]; v[1] += x[1]; if (x[2]) v[2] = 1; });
-  const er = rate || 1, vr = vrate || 1, real = v[0] + v[1], fast = v[0] / er + v[1] / vr;
-  const line = (name, a, b, plus) => a < 30 && !plus ? 'Nothing left in ' + name : lfHM(a) + (plus ? '+' : '') + ' left in ' + name + (Math.abs(a - b) >= 60 ? ' · ' + lfHM(b) + (plus ? '+' : '') + ' at your speeds' : '');
-  let t = line('this list', real, fast, v[2]);
-  const o = lfOther();
-  if (o && (o[0] + o[1] >= 30 || o[2])) t += '\n' + line('your whole Playlist', real + o[0] + o[1], fast + o[0] / er + o[1] / vr, v[2] || o[2]);
-  if (el.textContent !== t) el.textContent = t;
+  const er = rate || 1, vr = vrate || 1, o = lfOther() || [0, 0, 0];
+  const val = { lr: v[0] + v[1], lf: v[0] / er + v[1] / vr, pr: v[0] + v[1] + o[0] + o[1], pf: (v[0] + o[0]) / er + (v[1] + o[1]) / vr };
+  const plus = { lr: v[2], lf: v[2], pr: v[2] || o[2], pf: v[2] || o[2] };
+  if (el.options.length !== LF_KINDS.length) { el.innerHTML = ''; LF_KINDS.forEach(([k]) => { const op = document.createElement('option'); op.value = k; el.appendChild(op); }); el.value = lfKind; }
+  LF_KINDS.forEach(([k, name], n) => { const t = (val[k] < 30 && !plus[k] ? 'Nothing left' : lfHM(val[k]) + (plus[k] ? '+' : '') + ' left') + ' · ' + name; if (el.options[n].textContent !== t) el.options[n].textContent = t; });
+  if (el.value !== lfKind && document.activeElement !== el) el.value = lfKind;
 }
+$('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); $('lf').blur(); leftShow(); };
 renderList(); renderPL(); hydrateAll();
 if (Q.length) load(i, false, startAt);
 else $('s').textContent = 'Open your Listening Queue and tap ▶ Play all to load your podcasts here.';
