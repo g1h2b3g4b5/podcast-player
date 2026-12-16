@@ -224,7 +224,7 @@ const sub = (q, k) => q.s + (rel(q) ? ' · ' + rel(q) : '') + ' · ' + (k + 1) +
 const f = s => { s = Math.floor(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x; };
 const mine = () => Q.filter(q => q.id && H.has(q.id)).map(q => q.id);
 function savePos(){
-  const q = Q[i]; if (!q) return;
+  const q = Q[i]; if (!q || chiming) return;
   const t = au.currentTime || lastGood || startAt || 0;
   ls.set('pp-pos', { id: q.id, t });
   const key = (inSA || segS()) ? 'S:' + q.id : q.id;
@@ -289,6 +289,7 @@ function showAt(t){
 }
 function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {} }
 function load(k, go, t){
+  chimeCancel();   // picking an item by hand during the chime: the chime's own move to the next item is dropped
   i = k; const q = Q[i]; if (!q) return;
   stopSum(); inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
   if (isSeg(q)) { loadSeg(q, go); return; }
@@ -380,9 +381,9 @@ $('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; }
 $('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? sk(segV === 's' ? 10 : 30) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
-au.onplay = () => { au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
+au.onplay = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
 au.onplaying = () => { pressDone(); fxAhead(); saAhead(); keepSoon(); dlShow(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
-au.onpause = () => { $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
+au.onpause = () => { if (chiming) return; $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
 let advancing = false, lastT = -1, stuckSince = 0;
@@ -411,10 +412,10 @@ function advance(){
     chimeThen(Q[k], () => { load(k, true); au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; }); });
   } else if (!nextSection()) { wantPlay = false; $('st').textContent = 'All done. Every episode in this list is finished.'; }
 }
-au.onended = () => (inSeg && segV === 's') ? segDone() : advance();
+au.onended = () => { if (chiming) { if (chimeJob) chimeJob.go(); return; } return (inSeg && segV === 's') ? segDone() : advance(); };
 // Safety net: still "playing" but stuck in the last stretch for 8+ seconds means the stream ended without saying so.
 setInterval(() => {
-  if (!wantPlay || au.paused || !Q[i]) { stuckSince = 0; lastT = -1; return; }
+  if (!wantPlay || au.paused || !Q[i] || chiming) { stuckSince = 0; lastT = -1; return; }
   const t = au.currentTime;
   if (t !== lastT) { lastT = t; stuckSince = Date.now(); return; }
   if (nearEnd() && !segS() && stuckSince && Date.now() - stuckSince > 8000) { advance(); return; }
@@ -429,6 +430,7 @@ function stalled(){
   $('st').classList.add('err'); $('st').textContent = 'This episode would not load. Tap ▶ to try again, or ⏭ to skip it.';
 }
 au.onerror = () => {
+  if (chiming) { if (chimeJob) chimeJob.go(); return; }
   if (!Q[i] || !au.getAttribute('src')) return;
   if (inSA) { saFail.add(Q[i].id); const go = wantPlay; au.removeAttribute('src'); load(i, go); return; }
   // A segment's summary would not load (its recording is published within the hour): carry on with the original.
@@ -438,8 +440,9 @@ au.onerror = () => {
   if (tries < 3) { tries++; $('st').classList.remove('err'); $('st').textContent = 'Reconnecting…'; clearTimeout(retryTimer); retryTimer = setTimeout(recover, 1500 * tries); return; }
   $('st').classList.add('err'); $('st').textContent = 'This episode would not load. Tap ▶ to try again, or ⏭ to skip it.';
 };
-au.onloadedmetadata = () => { au.playbackRate = curRate(); if (startAt && (inSeg || startAt < (au.duration || 0) - 5)) au.currentTime = startAt; startAt = 0; if (inSeg) { segUI(); return; } $('seek').max = Math.floor(au.duration || 0); $('len').textContent = f(au.duration); };
+au.onloadedmetadata = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); if (startAt && (inSeg || startAt < (au.duration || 0) - 5)) au.currentTime = startAt; startAt = 0; if (inSeg) { segUI(); return; } $('seek').max = Math.floor(au.duration || 0); $('len').textContent = f(au.duration); };
 au.ontimeupdate = () => {
+  if (chiming) return;
   try { if (Date.now() - lfAt > 15000) leftShow(); } catch (e) {}
   if (!au.paused && !au.seeking) { const ct = au.currentTime; if (lastTU >= 0 && ct > lastTU && ct - lastTU < 2) heardSec += ct - lastTU; lastTU = ct; }
   if (inSeg) { segTick(); return; }
@@ -494,28 +497,36 @@ const useSA = q => useSummary(q) && !!q.sa && !saFail.has(q.id);
 // chime cannot play, or the next recording carries its own, there is still a short silent gap.
 const CHIME = (() => {
   const r = 22050, out = [];
-  for (let k = 0; k < r * 0.7; k++) out.push(0);
+  for (let k = 0; k < r * 0.5; k++) out.push(0);
   [[659.26, 0.20], [880.0, 0.55]].forEach(([hz, dur]) => { const n = Math.floor(r * dur);
     for (let k = 0; k < n; k++) { const t = k / r, env = Math.min(1, t / 0.008) * Math.exp(-t * 5) * Math.min(1, (n - k) / (r * 0.02));
       out.push(0.38 * env * (Math.sin(2 * Math.PI * hz * t) + 0.25 * Math.sin(4 * Math.PI * hz * t))); } });
-  for (let k = 0; k < r * 0.7; k++) out.push(0);
+  for (let k = 0; k < r * 0.6; k++) out.push(0);
   const b = new Uint8Array(44 + out.length * 2), v = new DataView(b.buffer), w = (o, s2) => [...s2].forEach((c, j) => b[o + j] = c.charCodeAt(0));
   w(0, 'RIFF'); v.setUint32(4, 36 + out.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, out.length * 2, true);
   out.forEach((x, k) => v.setInt16(44 + k * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 })();
-const chA = new Audio(CHIME); chA.preload = 'auto';
+// Dec 16, 2026, later (Ryan: the beep still came after the next reading had begun): the chime used to play on an audio
+// element of its own. Readings saved on the phone go out through the faster sound route while that element used the
+// normal one, which starts late (worst over Bluetooth), so its beep could surface after the next reading was already
+// going. The chime now plays on the player's own audio element, in line between the two items, so it cannot land out of
+// order. While it plays, `chiming` keeps the episode handlers (place, finished, errors) from treating it as an episode.
+let chiming = false, chimeJob = null;
+function chimeCancel(){ const j = chimeJob; chimeJob = null; chiming = false; if (j) j.cancel(); }
 const chimeInside = q => !!(q && q.sa && useSA(q) && !(q.sg && q.a) && !/[?&]c=0(&|$)/.test(q.sa));
 function chimeThen(q, fn){
+  chimeCancel();
   let done = false, tm = null;
-  const go = () => { if (done) return; done = true; clearTimeout(tm); chA.onended = chA.onerror = null; try { if (!chA.paused) chA.pause(); } catch (e) {} fn(); };
+  const job = { cancel(){ done = true; clearTimeout(tm); } };
+  const go = () => { if (done) return; done = true; clearTimeout(tm); if (chimeJob === job) { chimeJob = null; chiming = false; } fn(); };
   const gap = ms => { clearTimeout(tm); tm = setTimeout(go, ms); };
-  try { clearTimeout(kickTimer); if (!au.paused) au.pause(); } catch (e) {}   // the item being left goes quiet first
+  job.go = go; chimeJob = job;
+  try { clearTimeout(kickTimer); clearTimeout(retryTimer); if (!au.paused) au.pause(); } catch (e) {}   // the item being left goes quiet first
   if (chimeInside(q)) { gap(800); return; }   // its own chime comes 0.4 s into the recording: a short gap before it
   tm = setTimeout(go, 4500);   // never wait on the chime: if it cannot play, move on anyway
-  chA.onended = go; chA.onerror = () => gap(900);
-  try { chA.currentTime = 0; const pr = chA.play(); if (pr && pr.catch) pr.catch(() => gap(900)); } catch (e) { gap(900); }
+  try { chiming = true; au.src = CHIME; au.playbackRate = 1; const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!done) gap(900); }); } catch (e) { gap(900); }
 }
 const SAB = {}, saJob = {};
 const saSrc = q => (q && SAB[q.sa]) || (q && q.sa);
@@ -916,7 +927,7 @@ function dropLoc(id){
 // The episode playing streams but its copy is on the phone now: carry on from the copy at the same spot. Returns true
 // when it switched (the place to go to is then startAt, which is set once the copy has opened).
 function toLocal(){
-  const q = Q[i]; if (!q || !LOC[q.id] || inSum || inSA || segS() || fxWait) return false;
+  const q = Q[i]; if (chiming || !q || !LOC[q.id] || inSum || inSA || segS() || fxWait) return false;
   const src = au.getAttribute('src'); if (!src || src !== q.a) return false;
   const go = !au.paused || wantPlay, t = startAt || au.currentTime || lastGood || 0;
   startAt = t; lastGood = t; au.src = LOC[q.id]; au.playbackRate = curRate();
@@ -1305,7 +1316,7 @@ function lfOf(q, cur){   // -> [episode seconds left, summary seconds left, 1 wh
     return [0, Math.max(0, tot - at), tot ? 0 : 1];
   }
   if (!q.a) return [0, 0, 0];
-  const d = cur && !inSA && !inSeg && isFinite(au.duration) && au.duration > 0 ? au.duration : q.d;
+  const d = cur && !chiming && !inSA && !inSeg && isFinite(au.duration) && au.duration > 0 ? au.duration : q.d;
   if (!d) return [0, 0, 1];
   return [Math.max(0, d - (cur ? ct : (P[q.id] || 0))), 0, 0];
 }
