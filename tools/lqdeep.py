@@ -33,8 +33,17 @@ player gets. The show's own audio is the same bytes in every copy. audio therefo
 of the file at every second) for segmented episodes, and finalize stores, per segment, fingerprints taken just after
 its start: deep/<id>.fp = {n: file size, b: bytes per second, k: [[[byte offset, hex], ...] per segment]}.
 publish copies fp into a/<id>.json; the player finds those bytes in its own copy and shifts the segment times.
+
+Whole-episode map (Dec 17 2026, Ryan: ads still played in sectioned episodes): the copy transcribed here and the copy
+the phone gets have different ads in different places (the same download address handed out three different files in
+ten minutes), so an ad the phone got in a slot that was empty here sat in the middle of a segment and was played, and
+the ads after the sign-off always were. fp.d is therefore a fingerprint for about every second of the WHOLE measured
+copy (see fp_table). The player finds them in its own copy: stretches that match are the show (the same bytes in every
+copy) and anything in between was put in by the host, so it is skipped wherever it lies. Ads the host reads himself
+are the same bytes in every copy; those still come from the summarizer's segment ends (ce), which now also cut the
+ads and membership plugs after the last segment's content (see ad_cuts).
 """
-import datetime as dt, glob, json, os, re, subprocess, sys, time, urllib.request
+import base64, datetime as dt, glob, json, os, re, subprocess, sys, time, urllib.request
 
 NOW = dt.datetime.now(dt.timezone.utc)
 ISO = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -228,6 +237,7 @@ MP3_KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
 MP3_HZ = [44100, 48000, 32000, 0]
 FP_AT, FP_LEN = 40, 16      # a fingerprint is 16 bytes taken 40 bytes into a frame (past its header and side info)
 FP_SECS = (1, 3, 6, 10, 15, 25, 40, 60)   # seconds after a segment's start where fingerprints are taken
+DENSE_LEN = 4                # bytes of a frame kept for each entry of the whole-episode map
 
 
 def fp_table(path):
@@ -257,23 +267,46 @@ def fp_table(path):
     kbps, hz = h0[0], h0[1]
     bps, fd = kbps * 125, 1152 / hz
     rows, q, nf, nxt = [], p, 0, 0
+    # The whole-episode map (Dec 17 2026): one entry for every F frames (about a second), 5 bytes each: how many frames
+    # past frame i*F the entry's frame is (the first one there whose bytes can be told apart; 255 = none, silence),
+    # then 4 bytes of that frame. The player walks its own copy frame by frame and looks these up (see "The
+    # whole-episode map" in index.html). d = {F, r: samples per second, n: frames, c: checksum, x: the entries, base64}.
+    F = max(1, round(1 / fd))
+    dense, want = bytearray(), 0
+    # Where an ad the host joined in starts in THIS copy: Megaphone begins every ad with a frame whose bit reservoir is
+    # empty (main_data_begin 0), which happens nowhere else in its files (7 of 135,958 frames in a Matt Walsh episode,
+    # all of them the first frames of its three ads). ad_cuts puts a segment's ad cut exactly there when one is near.
+    zs = []
     while True:
         h = head(q)
         if not h:
             break
         if h[0] != kbps or h[1] != hz:
             return None          # the bit rate changes inside the file: byte offsets would not be times
+        side = q + 4 + (0 if d[q + 1] & 1 else 2)
+        if nf and side + 2 <= len(d) and not (d[side] << 1 | d[side + 1] >> 7) and (not zs or nf * fd - zs[-1] > 1):
+            zs.append(round(nf * fd, 2))
         if nf * fd >= nxt:
             sig = d[q + FP_AT:q + FP_AT + FP_LEN]
             rows.append([q - p, sig.hex() if len(sig) == FP_LEN and len(set(sig)) >= 8 else ''])
             nxt += 1
+        while nf >= (want + 1) * F:          # no frame of that second would do
+            dense += b'\xff\0\0\0\0'; want += 1
+        if nf >= want * F:
+            sig = d[q + FP_AT:q + FP_AT + DENSE_LEN]
+            if len(sig) == DENSE_LEN and len(set(sig)) >= 3 and nf - want * F < 255:
+                dense += bytes([nf - want * F]) + sig; want += 1
         q += 144000 * kbps // hz + h[2]
         nf += 1
     if len(d) - q > 4096 or nf < 100:      # stopped well before the end: not one clean run of frames
         return None
     if abs(nf * fd - (q - p) / bps) > 0.5:
         return None
-    return {'n': len(d), 'b': bps, 't': rows}
+    chk = 0x811c9dc5                         # FNV-1a of the map's bytes: the player ignores a map that got damaged
+    for v in dense:
+        chk = ((chk ^ v) * 0x01000193) & 0xffffffff
+    return {'n': len(d), 'b': bps, 't': rows, 'z': zs,
+            'd': {'F': F, 'r': hz, 'n': nf, 'c': chk, 'x': base64.b64encode(bytes(dense)).decode()}}
 
 
 def seg_fp(D, iid, segs, ends):
@@ -295,7 +328,10 @@ def seg_fp(D, iid, segs, ends):
         out.append(got)
     if not any(out):
         return None
-    return {'n': tab['n'], 'b': tab['b'], 'k': out}
+    fp = {'n': tab['n'], 'b': tab['b'], 'k': out}
+    if tab.get('d'):         # without the map the player lines segments up by their starts alone, as before
+        fp['d'] = tab['d']
+    return fp
 
 
 def audio(D):
@@ -435,25 +471,53 @@ def seg_len(D, iid, rows, n):
 
 MAXAD = 420        # a gap longer than this many seconds between two segments is not trusted to be only ads
 MINAD = 8          # a gap shorter than this is not worth a jump
+MAXTAIL = 240      # the last segment: more than this left after its end is not trusted to be only ads
+TAILGAP = 75       # ... and neither is a stretch of it this long with nothing that sounds like an ad
+AD_WORDS = re.compile(r'\.com\b|dot com|promo code|\bcode [a-z]+|percent off|% ?off|sponsor|subscribe|become a member|'
+                      r'membership|free trial|\btext \w+ to \d|slash \w+|see terms|terms apply|link in the description', re.I)
 
 
-def ad_cuts(rows, segs, ends):
+def tail_is_ads(rows, en, total):
+    """True when everything after `en` (where the summarizer says the last segment's content ends) can be taken for ads,
+    plugs or music: it is short, and what is said in it keeps sounding like an ad right to the end. The summarizer has
+    ended the last segment at an ad break with show content still to come (Ben Shapiro, Nov 20 2026: 6.5 minutes of
+    it), so a tail that is long, or has a long stretch without a web address, code or offer, is played in full."""
+    if not MINAD <= total - en <= MAXTAIL:
+        return False
+    tail = [(t, str(x)) for t, x in rows if t > en + 0.5]
+    if not tail:
+        return True          # nothing said after it: music
+    hits = [t for t, x in tail if AD_WORDS.search(x)]
+    if not hits:
+        return False
+    marks = [en] + hits + [total]
+    return max(b - a for a, b in zip(marks, marks[1:])) <= TAILGAP
+
+
+def ad_cuts(rows, segs, ends, total=0, zs=()):
     """Where the player should leave each segment so the ads at its tail are not played (Ryan, Dec 4 2026): one time
     per segment, 0 = play it to its end. The summarizer's end may be the start of the last line of the show or of the
     first line of the ad, and transcript lines carry only a start time, so the cut is put where the line after the one
     holding that end begins (or, when nothing follows within 30 s, where that line ends at an unhurried reading speed). That
-    can leave a few seconds of an ad; it never takes words off the show. The last segment is never cut (see below)."""
+    can leave a few seconds of an ad; it never takes words off the show. The last segment is cut the same way when
+    what follows its content is plainly ads (Dec 17 2026; see tail_is_ads), otherwise it plays to the end.
+    zs: where ads the host joined in start in this copy (fp_table). When one starts right about where the summarizer
+    ended the segment, the cut goes exactly there instead (it used to come a line, about 4 s, into such an ad)."""
     ts = [r[0] for r in rows]
     cuts = []
     for k, ((st, _, _, _), en) in enumerate(zip(segs, ends)):
-        if k == len(segs) - 1:
+        last = k == len(segs) - 1
+        if last and not (total and tail_is_ads(rows, en, total)):
             cuts.append(0); continue
-        nxt = segs[k + 1][0]
+        nxt = total if last else segs[k + 1][0]
         j = max((i for i, t in enumerate(ts) if t <= en + 0.5), default=None)
         ce = en
         if j is not None:
             said = ts[j] + max(3.0, len(str(rows[j][1]).split()) * 0.5 + 1.5)
             ce = max(en, ts[j + 1] if j + 1 < len(ts) and ts[j + 1] - ts[j] <= 30 else said)
+        near = [z for z in zs if en - 6 <= z <= ce + 1.5 and z - st >= MINSEG]
+        if near:
+            ce = min(near, key=lambda z: abs(z - en))
         ce = round(min(ce, nxt), 1)
         cuts.append(ce if MINAD <= nxt - ce <= MAXAD and ce - st >= MINSEG else 0)
     return cuts
@@ -484,6 +548,7 @@ def read_seg(D, iid, n, ends=None, cuts=None):
     out, prev = [], 0.0
     for st, en, title, paras in segs:
         st = max(st, prev)
+        said = en                    # where the summarizer put this segment's end
         if en >= last - 1:          # the last content line: run to the end of the audio
             en = total
         en = min(en, total)
@@ -491,18 +556,25 @@ def read_seg(D, iid, n, ends=None, cuts=None):
             continue
         out.append((round(st, 1), round(en, 1), title or f'Segment {len(out) + 1}', paras))
         prev = en
+        tail_from = min(said, total)
     if not out:
         raise ValueError('no usable segments')
     # Ad breaks go at the END of a segment (Ryan, Nov 17 2026): each segment starts where the show's own
     # content resumes and runs right up to the next segment's start, so the ads before it are its tail.
     # The last segment always runs to the end of the audio (Ryan, Nov 20 2026): the summarizer sometimes ends it at
     # the last ad break although show content follows (Ben Shapiro, Nov 20: cut at 58:04 of 64:33, just as the ICC
-    # story began), so the player moved on early. Trailing ads or an outro become that segment's tail instead.
+    # story began), so the player moved on early. Trailing ads or an outro become that segment's tail instead;
+    # ad_cuts has the player leave before them when they are plainly ads (Dec 17 2026).
     own = [en for _, en, _, _ in out]
     if ends is not None:
         ends[:] = own
     if cuts is not None:
-        cuts[:] = ad_cuts(rows, out, own)
+        # The last segment's own end, for its ad cut only: what the summarizer said, even when that is the last line.
+        try:
+            zs = json.load(open(f'{D}/tx/{iid}.fp')).get('z') or []
+        except Exception:
+            zs = []
+        cuts[:] = ad_cuts(rows, out, own[:-1] + [tail_from], total, zs)
     out = [(st, out[k + 1][0] if k < len(out) - 1 else total, title, paras)
            for k, (st, en, title, paras) in enumerate(out)]
     covered = sum(en - st for st, en, _, _ in out)
@@ -902,8 +974,21 @@ def publish(D, repo):
         elif doc.get('err') and not doc.get('p') and at and (NOW - at).days < 3:
             out = {'err': str(doc['err'])[:200]}
         if out is not None:
-            new = json.dumps(out, separators=(',', ':'))
             jp = f'{dst}/{iid}.json'
+            # Episodes measured before Dec 17 2026 have no whole-episode map in the queue; for those still playing
+            # that day it was added to their a/<id>.json by hand, from the very copy that was measured (same size, same
+            # fingerprints), along with ad cuts put exactly on the ads' first frames. Keep both while the queue's
+            # record has no map of its own.
+            try:
+                old = json.load(open(jp)) if out.get('fp') and not out['fp'].get('d') else None
+                if (old and (old.get('fp') or {}).get('d') and old['fp'].get('n') == out['fp'].get('n')
+                        and old['fp'].get('k') == out['fp'].get('k') and old.get('sg') == out.get('sg')):
+                    out['fp'] = dict(out['fp'], d=old['fp']['d'])
+                    if old.get('ce'):
+                        out['ce'] = old['ce']
+            except Exception:
+                pass
+            new = json.dumps(out, separators=(',', ':'))
             if not os.path.exists(jp) or open(jp).read() != new:
                 open(jp, 'w').write(new); js += 1
     for p in glob.glob(f'{dst}/*.json'):

@@ -69,9 +69,24 @@ li.fin .lt span{text-decoration:line-through;color:var(--mu)}li.sv .lt small::af
 .drive.sum .grid{min-height:max(232px,min(300px,calc(100svh - 545px)));grid-template-rows:1.3fr 1fr 1fr 1fr}.drive.sum #b150,.drive.sum #f150{display:none}
 .drive.sum #back,.drive.sum #fwd,.drive.sum #b150,.drive.sum #f150{font-size:24px}
 li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);margin-left:4px}
-.segbox{background:var(--bt);border-radius:18px;padding:12px 14px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.seghd{font-size:15px;font-weight:700;color:var(--ac);margin-bottom:10px;overflow-wrap:anywhere}
-.seghd small{display:block;font-weight:500;color:var(--mu);font-size:14px;margin-top:2px}
+/* Dec 17, 2026 (Ryan: too much at the top, hard to tell which section is playing): on a sectioned episode the section
+   is the one prominent thing up top: a row of bars (one per section, this one solid), "Section 2 of 4" and its title in
+   large type. The episode title and show shrink to two quiet lines above it; the time-left line moves under the buttons. */
+.segbox{background:var(--bt);border-radius:18px;padding:10px 14px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.segpips{display:flex;gap:5px;margin-bottom:8px}
+.segpips i{flex:1;height:8px;border-radius:4px;background:var(--ln)}
+.segpips i.d{background:var(--ac);opacity:.38}
+.segpips i.c{background:var(--ac)}
+.seghd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ac)}
+.segm{font-weight:600;letter-spacing:0;text-transform:none;color:var(--mu)}
+.segtt{margin-top:2px;font-size:22px;font-weight:700;line-height:1.15;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.drive.seg .hd h1{font-size:14px;font-weight:500;color:var(--mu);-webkit-line-clamp:1}
+.drive.seg .hd p{font-size:13px;margin-top:0}
+.drive.seg .ct{height:34px;margin-top:-2px}
+.drive.seg .grid~*{order:2}
+.drive.seg{gap:7px}.drive.seg .time{margin-top:-9px}
+.drive.seg #lf{order:1;min-height:22px;padding:0 8px;font-size:14px;font-weight:500;color:var(--mu)}
+.drive.seg .st:empty{display:none}
 .sgt{width:100%;min-height:64px;font-size:20px;border-radius:14px;background:var(--bg);box-shadow:inset 0 0 0 2px var(--ac);color:var(--ac)}
 .segl{background:var(--bt);border-radius:18px;padding:10px 14px 6px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .seglh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mu);padding-bottom:6px}
@@ -85,10 +100,10 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 .sgv.s{color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac)}
 .drive.seg #b150,.drive.seg #f150{font-size:22px}
 /* Segmented episodes: the segment box takes room, so shrink the button grid to keep ✓ Finished on screen. */
-.drive.seg .grid{flex:0 0 auto;min-height:0;height:max(250px,calc(100svh - 468px));grid-template-rows:1.3fr 1fr 1fr 1fr 1fr;gap:8px}
+.drive.seg .grid{flex:0 0 auto;min-height:0;height:max(250px,calc(100svh - 428px));grid-template-rows:1.3fr 1fr 1fr 1fr 1fr;gap:8px}
 .drive.seg #play{font-size:44px}.drive.seg #prev,.drive.seg #next{font-size:32px}.drive.seg #back,.drive.seg #fwd{font-size:26px}
 .drive.seg .spd span{font-size:30px}.drive.seg .spd small{font-size:12px}
-.drive.seg .segbox{padding:10px 12px}.drive.seg .seghd{margin-bottom:8px}.drive.seg .sgt{min-height:52px;font-size:18px}
+.drive.seg .sgt{min-height:50px;font-size:18px}
 .drive.seg .fn{min-height:92px;font-size:25px}
 /* Short screens: smaller symbols so the grid can give the Finished bar its room. */
 @media(max-height:720px){.grid{min-height:300px}#play{font-size:44px}#prev,#next{font-size:34px}button{font-size:26px}.spd span{font-size:30px}.spd small{font-size:13px}.fn{min-height:88px;font-size:25px}.drive.seg .fn{min-height:80px;font-size:22px}}
@@ -99,17 +114,19 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 <body>
 <div class="drive" id="drive">
   <div class="hd"><div><h1 id="t">No episodes yet</h1><p id="s"></p></div><a id="ask" class="ct ask" href="https://claude.ai/new" target="_blank" rel="noopener" aria-label="Ask Claude about this episode">✦</a><button id="ct" class="ct" aria-label="Copy episode title">⧉</button></div>
+  <div class="segbox" id="segbox" hidden>
+    <div class="segpips" id="segpips" aria-hidden="true"></div>
+    <div class="seghd"><span id="segn"></span><span id="segm" class="segm"></span></div>
+    <div class="segtt" id="segtt"></div>
+  </div>
   <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position">
   <div class="time"><span id="pos">0:00</span><b id="rt">1×</b><span id="len">0:00</span></div>
+  <button id="sgt" class="sgt" type="button" hidden></button>
   <select class="lf" id="lf" aria-label="Listening time left"></select>
   <div class="sumbox" id="sumbox" hidden>
     <button class="sumhd" id="sumhd" type="button" aria-expanded="false" aria-controls="sumtx">Summary</button>
     <div class="sumtx" id="sumtx" hidden></div>
     <div class="sumbar"><button id="full">▶ Full episode</button><button id="here" class="one">Play from here</button><button id="wo" class="one" hidden>＋ Add to Full YouTube videos</button></div>
-  </div>
-  <div class="segbox" id="segbox" hidden>
-    <div class="seghd" id="seghd"></div>
-    <button id="sgt" class="sgt" type="button"></button>
   </div>
   <div class="grid">
     <button id="play" aria-label="Play or pause">▶</button>
@@ -205,8 +222,8 @@ let P = ls.get('pp-posmap', {});
 const SG = ls.get('pp-seg', {});   // id -> { k: segment playing, m: {seg: 'o'|'s'}, o: {seg: place in original}, s: {seg: place in summary} }
 let inSeg = false, segK = 0, segV = 'o';
 Q.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
-// Lined-up copies of segmented episodes (see "Lining up" below): FX[id] = { url, sg, ce } lined up, or { off: 1 } play as before
-// (ce = where each segment's ads begin, see segEnd).
+// Lined-up copies of segmented episodes (see "Lining up" below): FX[id] = { url, sg, ce, skip } lined up, or { off: 1 } play as before
+// (ce = where each segment's ads begin, skip = [[from, to], ...] what the host put into this copy; see segPlays).
 const FX = {}, fxJob = {}, fxPct = {}, AC = 'pp-audio';
 // LOC[id]: this phone's saved copy of an episode (see "Saved copies" below), played instead of streaming it.
 const LOC = {};
@@ -300,7 +317,7 @@ function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('me
 function load(k, go, t){
   chimeCancel();   // picking an item by hand during the chime: the chime's own move to the next item is dropped
   i = k; const q = Q[i]; if (!q) return;
-  stopSum(); inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
+  stopSum(); inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('sgt').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
   if (isSeg(q)) { loadSeg(q, go); return; }
   if (useSA(q)) { loadSA(q, go, t); return; }
   if (useSummary(q) && synth) { enterSum(go); return; }
@@ -387,7 +404,7 @@ $('fn').onclick = () => {
 function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
 $('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
 $('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
-$('back').onclick = () => inSeg ? sk(segV === 's' ? -10 : -30) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? sk(segV === 's' ? 10 : 30) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
+$('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
@@ -808,8 +825,114 @@ function fxFind(u, sig, from){   // first place at or after `from` where the byt
   }
   return -1;
 }
-// blob: this phone's copy. fp: { b: bytes per second, k: [[[offset in the measured copy, hex], ...] per segment] }.
-// sg: the measured segments. Returns { sg: the segments as they lie in this copy, ce: the ad cuts likewise, hits } or null when nothing fits.
+// ---- The whole-episode map (Ryan, Dec 17 2026: ads still played in sectioned episodes). Lining up by segment starts
+// only moves each segment to its place; it cannot see an ad the host put into THIS copy in a slot that was empty in the
+// measured one (it sat mid-segment and played, and threw the segment's own ad cut off by its length), nor the ads
+// after the sign-off. fp.d = { F, r, n, x } is a fingerprint for about every second of the whole measured copy: x is
+// base64 of 5 bytes per entry; entry i is the measured copy's frame i*F + (byte 0), and bytes 1-4 are 4 bytes of that
+// frame (byte 0 = 255: none, silence). r = samples per second, n = frames in the measured copy. Stretches of this copy
+// where they are found, in step, are the show (the same bytes in every copy); whatever lies between two such
+// stretches, before the first or after the last was put in by the host and is skipped (FX.skip, see segPlays).
+// A host that puts ads in joins whole files together, and the first frame of a file (an ad, or the episode itself) has
+// an empty bit reservoir (main_data_begin 0), which happens nowhere else in these files. So a skip starts on such a
+// frame, exact to the frame, and only there: a stretch that does not fit but does not begin with a file's first frame
+// is played (it would be the episode itself, changed since it was measured). A skip ends where the show picks up:
+// exact after the ads before the episode and wherever the measured copy has no ad of its own at that place, within
+// half a second otherwise. The map carries a checksum (c); a map that does not add up is not used at all.
+const MP3K = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0], MP3H = [44100, 48000, 32000, 0];
+// Walks this copy's frames from its first one (byte d0). fi: the measured frame of each map entry (-1 = none),
+// hits: [[map entry, frame number here, byte where that frame starts], ...], zs: bytes where a joined file starts,
+// end: bytes of audio. null when this copy is not a run of frames.
+async function fxWalk(blob, d0, D){
+  const x = Uint8Array.from(atob(D.x), c => c.charCodeAt(0)), n = Math.floor(x.length / 5), fi = new Int32Array(n), idx = new Map();
+  let sum = 0x811c9dc5; for (let i = 0; i < x.length; i++) sum = Math.imul(sum ^ x[i], 0x01000193) >>> 0;
+  if (sum !== D.c) return null;   // the map got damaged on its way here
+  for (let i = 0; i < n; i++) {
+    const o = i * 5; if (x[o] === 255) { fi[i] = -1; continue; }
+    fi[i] = i * D.F + x[o];
+    const k = ((x[o + 1] << 24) | (x[o + 2] << 16) | (x[o + 3] << 8) | x[o + 4]) >>> 0, c = idx.get(k); if (c) c.push(i); else idx.set(k, [i]);
+  }
+  const N = blob.size, CH = 4 << 20, hits = [], zs = [];
+  let q = d0, bad = 0, g = 0;
+  while (q + 48 <= N) {
+    const base = q, u = new Uint8Array(await blob.slice(base, Math.min(N, base + CH)).arrayBuffer()), lim = u.length - 48;
+    let p = 0;
+    while (p <= lim) {
+      const b2 = u[p + 2], kb = MP3K[b2 >> 4], hz = MP3H[(b2 >> 2) & 3];
+      if (u[p] !== 0xFF || (u[p + 1] & 0xFE) !== 0xFA || !kb || !hz) { p++; if (++bad > 200000) return null; continue; }   // not a frame: look for the next one
+      const crc = (u[p + 1] & 1) ? 0 : 2;
+      if (((u[p + 4 + crc] << 1) | (u[p + 5 + crc] >> 7)) === 0) zs.push(base + p - d0);
+      const c = idx.get(((u[p + 40] << 24) | (u[p + 41] << 16) | (u[p + 42] << 8) | u[p + 43]) >>> 0);
+      if (c) for (const i of c) hits.push([i, g, base + p - d0]);
+      p += Math.floor(144000 * kb / hz) + ((b2 >> 1) & 1); g++;
+    }
+    if (p === 0) break;
+    q = base + p;
+  }
+  return g > 100 ? { fi, hits, zs, end: N - d0 } : null;
+}
+// The stretches of the measured copy found in this one, in order: [{ a, b: first and last map entry, pa, pb: the bytes
+// where those two lie here, n }, ...]. A stretch is entries next to each other that all lie the same number of frames
+// later here than in the measured copy.
+function fxRuns(hits, fi){
+  const by = new Map();
+  for (const h of hits) { const sh = h[1] - fi[h[0]], c = by.get(sh); if (c) c.push(h); else by.set(sh, [h]); }
+  const runs = [];
+  for (const list of by.values()) {
+    list.sort((x, y) => x[0] - y[0]); let a = 0;
+    for (let x = 1; x <= list.length; x++) {
+      let brk = x === list.length;
+      if (!brk) for (let m = list[x - 1][0] + 1; m < list[x][0]; m++) if (fi[m] >= 0) { brk = true; break; }
+      if (brk) { runs.push({ a: list[a][0], b: list[x - 1][0], pa: list[a][2], pb: list[x - 1][2], n: x - a }); a = x; }
+    }
+  }
+  // The longest first; a shorter one is kept only where it does not cross one already kept (the show keeps its order).
+  runs.sort((x, y) => y.n - x.n);
+  const keep = [];
+  for (const r of runs) { if (r.n < 3) break; if (keep.every(k => (r.b < k.a && r.pb < k.pa) || (r.a > k.b && r.pa > k.pb))) keep.push(r); }
+  return keep.sort((x, y) => x.a - y.a);
+}
+const FXMAXSKIP = 600;   // a stretch longer than this that does not fit is not taken for ads (the episode itself was changed): it plays
+async function lineUpDense(blob, fp, sg, ce, d0){
+  const D = fp.d, B = fp.b;
+  if (!D || !(D.F > 0) || !(D.r > 0) || !(B > 0) || typeof D.x !== 'string' || D.x.length < 40) return null;
+  const w = await fxWalk(blob, d0, D); if (!w) return null;
+  const fi = w.fi, n = fi.length, runs = fxRuns(w.hits, fi); if (!runs.length) return null;
+  const fd = 1152 / D.r, M = (D.n > 0 ? D.n : (n + 1) * D.F) * fd, P = w.end / B, zs = w.zs.map(z => z / B);
+  const mt = i => fi[i] * fd;   // when entry i comes in the measured copy
+  const zFirst = (lo, hi) => { for (const z of zs) { if (z > hi) break; if (z >= lo) return z; } return null; };
+  const zLast = (lo, hi) => { let r = null; for (const z of zs) { if (z > hi) break; if (z >= lo) r = z; } return r; };
+  // Where the show stops in this copy after stretch r: [seconds here, the same moment in the measured copy, whether an
+  // ad was seen to start there].
+  const leave = r => {
+    const mb = mt(r.b), pb = r.pb / B; let j = r.b + 1; while (j < n && fi[j] < 0) j++;
+    const room = j < n ? mt(j) - mb : Math.max(0, M - mb), z = zFirst(pb + 0.02, pb + room + 0.3);
+    const t = z != null ? z : j < n ? pb + room / 2 : pb + room;   // an ad starts here; else halfway to the entry that does not fit (or the measured copy's own end)
+    return [t, mb + (t - pb), z != null];
+  };
+  // Where it starts again at stretch r. lv: where it stopped before (from leave), null for the first stretch.
+  const resume = (r, prev, lv) => {
+    const ma = mt(r.a), pa = r.pa / B; let j = r.a - 1; while (j >= 0 && fi[j] < 0) j--;
+    if (j < 0) return Math.max(0, pa - ma);                                  // the measured copy starts with this stretch
+    if (prev && j <= prev.b) return Math.min(pa, Math.max(pa - (ma - mt(prev.b)), pa - (ma - lv[1])));   // nothing of its own in between there: it goes on exactly where it stopped
+    const pd = ma - mt(j), z = zLast(pa - pd - 0.3, pa - 0.02);             // the measured copy has an ad of its own here:
+    return z != null ? z : pa - pd / 2;                                     // the episode's own first frame when it is right there, else halfway back to that ad's last entry
+  };
+  const skip = [], add = (a, b) => { a = Math.max(0, a); b = Math.min(P, b); if (b - a > 0.75 && b - a <= FXMAXSKIP) skip.push([Math.round(a * 100) / 100, Math.round(b * 100) / 100]); };
+  add(0, resume(runs[0], null, null));
+  for (let k = 1; k < runs.length; k++) { const lv = leave(runs[k - 1]); if (lv[2]) add(lv[0], resume(runs[k], runs[k - 1], lv)); }
+  { const lv = leave(runs[runs.length - 1]); if (lv[2]) add(lv[0], P); }   // the ads after the episode
+  // A time in the measured copy as it lies in this one: by the stretch it is in, or the nearest one.
+  const at = m => { let best = runs[0], bd = Infinity; for (const r of runs) { const a = mt(r.a), b = mt(r.b), d = m < a ? a - m : m > b ? m - b : 0; if (d < bd) { bd = d; best = r; } } return m + best.pa / B - mt(best.a); };
+  const r1 = v => Math.round(v * 10) / 10, end = r1(P);
+  const st = sg.map(g => { let t = Math.max(0, at(g[0])); for (const s of skip) if (t > s[0] - 0.05 && t < s[1]) t = s[1]; return r1(t); });   // never starts inside something skipped
+  const out = sg.map((g, k) => [st[k], k < sg.length - 1 ? st[k + 1] : end, g[2], g[3]]);
+  if (out.some(g => !(g[1] - g[0] > 5))) return null;
+  const cut = Array.isArray(ce) ? sg.map((g, k) => +ce[k] > 0 ? r1(at(+ce[k])) : 0) : null;
+  return { sg: out, hits: runs.length, ce: cut, skip };
+}
+// blob: this phone's copy. fp: { b: bytes per second, k: [[[offset in the measured copy, hex], ...] per segment], d: the whole-episode map }.
+// sg: the measured segments. Returns { sg: the segments as they lie in this copy, ce: the ad cuts likewise, skip: what the host put into this copy, hits } or null when nothing fits.
 async function lineUp(blob, fp, sg, ce){
   const N = blob.size, B = fp.b, hd = new Uint8Array(await blob.slice(0, 10).arrayBuffer());
   let d0 = 0;
@@ -818,6 +941,7 @@ async function lineUp(blob, fp, sg, ce){
   let a = 0; while (a < fr.length - 1 && !(fr[a] === 0xFF && (fr[a + 1] & 0xFE) === 0xFA)) a++;
   if (a >= fr.length - 1) return null;
   d0 += a;
+  if (fp.d) { try { const al = await lineUpDense(blob, fp, sg, ce, d0); if (al) return al; } catch (e) {} }   // no map, or it does not fit: by segment starts, as before
   const pair = found => {   // found: [[offset, byte shift], ...]; the earliest two that agree
     found.sort((x, y) => x[0] - y[0]);
     for (let x = 0; x < found.length; x++) for (let y = x + 1; y < found.length; y++) if (Math.abs(found[x][1] - found[y][1]) < B * 0.2) return found[x][1];
@@ -868,7 +992,7 @@ async function fxGet(q){
   try { blob = await keepFetch(q, fp.n); } catch (e) { if (e && e.same) return { off: 1, ce }; throw e; }
   const al = await lineUp(blob, fp, base, ce);
   if (!al) return blob.size === fp.n ? { url: URL.createObjectURL(blob), sg: base, ce } : { off: 1 };   // not lined up: the ad cuts would not fit this copy either, so none are used
-  return { url: URL.createObjectURL(blob), sg: al.sg, ce: al.ce };
+  return { url: URL.createObjectURL(blob), sg: al.sg, ce: al.ce, skip: al.skip || null };
 }
 function fxEnsure(q){
   const id = q.id; if (FX[id]) return Promise.resolve(FX[id]);
@@ -913,7 +1037,9 @@ async function kpGet(q, same){
     const r = await fetch(q.a, { signal: ctl.signal, cache: 'no-store', referrerPolicy: 'no-referrer' });
     if (!r.ok || !r.body) throw new Error('no audio');
     const len = +r.headers.get('content-length') || 0;
-    if (same && len && len === same) { ctl.abort(); throw { same: 1 }; }
+    // A host that joins ads in says not to keep its answer (Megaphone: no-store), and hands the player's own request a
+    // different file again, so there the copy is always saved and lined up, even when this one is the measured one.
+    if (same && len && len === same && !/no-store|no-cache/i.test(r.headers.get('cache-control') || '')) { ctl.abort(); throw { same: 1 }; }
     let got = 0; dlPct[id] = 0; dlShow();
     // Written straight to the phone's storage as it arrives, so a long episode never sits in memory.
     const body = r.body.pipeThrough(new TransformStream({ transform(ch, c){
@@ -1040,10 +1166,11 @@ function dlShow(){
   if (au.paused && !wantPlay) toLocal();
   mark(); keepAhead();
 })();
-// ---- Segmented episodes. The queue sends, for shows with Segments on, where each segment of the episode starts and
-// ends (the ad breaks between them are skipped) and where that segment's part of the summary recording begins. Each
-// segment plays either as the original or as its summary; the big button switches the one playing, and the list below
-// sets any of them ahead of time. Choices and places are remembered per episode on this phone.
+// ---- Segmented episodes (called "sections" on the screen). The queue sends, for shows with Segments on, where each
+// segment of the episode starts and ends (the ad breaks between them are skipped) and where that segment's part of the
+// summary recording begins. Each segment plays either as the original or as its summary; the big button switches the
+// one playing, and the list below sets any of them ahead of time. Choices and places are remembered per episode on
+// this phone.
 function isSeg(q){ return !!(q && q.a && q.sa && Array.isArray(q.sg) && q.sg.length && Array.isArray(q.ss) && q.ss.length && !saFail.has(q.id) && q.sg.every(g => Array.isArray(g) && g[1] > g[0] && g[2] >= 0 && g[2] < q.ss.length)); }
 function segS(){ return inSeg && segV === 's'; }
 function curRate(){ return (inSA || segS()) ? vrate : rate; }
@@ -1052,8 +1179,30 @@ function segMode(q, k){ const st = SG[q.id]; return (st && st.m && st.m[k]) || (
 function saveSeg(){ const ks = Object.keys(SG); if (ks.length > 120) ks.slice(0, ks.length - 120).forEach(x => delete SG[x]); ls.set('pp-seg', SG); }
 // Where segment k's summary starts and stops inside the summary recording (it stops just short of the next one).
 function segSum(q, k){ const a = q.ss[q.sg[k][2]] || 0, nx = k < q.sg.length - 1 ? q.ss[q.sg[k + 1][2]] : null; return [a, nx == null ? Infinity : Math.max(a + 0.5, nx - 0.55)]; }
-// Where segment k of the original stops playing: where its ads begin when that is known, else its end (the next segment's start).
-function segEnd(q, k){ const g = q.sg[k], x = FX[q.id], c = x && x.ce ? +x.ce[k] : 0; return c > g[0] + 5 && c < g[1] - 3 ? c : g[1]; }
+// The stretches of segment k's original that are played, [[from, to], ...]: from its start to where its ads begin when
+// that is known (else its end, the next segment's start), less whatever the host put into this copy on the way (FX.skip).
+function segPlays(q, k){
+  const g = q.sg[k], x = FX[q.id], c = x && x.ce ? +x.ce[k] : 0, e = c > g[0] + 5 && c < g[1] - 3 ? c : g[1], out = [];
+  let a = g[0];
+  for (const s of (x && x.skip) || []) { if (s[1] <= a) continue; if (s[0] >= e) break; if (s[0] - a > 0.5) out.push([a, s[0]]); a = Math.max(a, s[1]); }
+  if (e - a > 0.5 || !out.length) out.push([Math.min(a, e), e]);
+  return out;
+}
+// Where segment k of the original stops playing.
+function segEnd(q, k){ const p = segPlays(q, k); return p[p.length - 1][1]; }
+// −30s / +30s in a segment's original: seconds of the show itself, so a stretch this copy skips does not count (without
+// this, −30s just after one landed inside it and was sent forward again).
+function segSk(n){
+  const q = Q[i], x = q && FX[q.id];
+  if (segV === 's' || !x || !x.url || !x.skip || !x.skip.length || au.getAttribute('src') !== x.url) return sk(n);
+  const c = au.currentTime; let t = c + n;
+  if (n < 0) { for (let k = x.skip.length - 1; k >= 0; k--) { const s = x.skip[k]; if (c >= s[1] - 0.05 && t < s[1]) t -= s[1] - s[0]; } }
+  else for (const s of x.skip) if (c <= s[0] + 0.05 && t > s[0]) t += s[1] - s[0];
+  t = Math.max(0, Math.min((au.duration || 1e9) - 1, t)); au.currentTime = t; showAt(t);
+}
+// A boundary less than half a second off is checked again right when it comes, not at the next quarter-second tick.
+let segTimer = 0;
+function segSoon(dt){ clearTimeout(segTimer); if (dt > 0.02 && dt < 0.5 && !au.paused) segTimer = setTimeout(() => { if (inSeg && segV !== 's') segTick(); }, dt * 1000 / (au.playbackRate || 1)); }
 function segBase(){ const q = Q[i]; return segV === 's' ? segSum(q, segK)[0] : q.sg[segK][0]; }
 function segSpan(){ const q = Q[i]; if (segV !== 's') return segEnd(q, segK) - q.sg[segK][0]; const [a, b] = segSum(q, segK); return Math.max(1, (b === Infinity ? (au.duration && au.getAttribute('src') === q.sa ? au.duration : a + 60) : b) - a); }
 function loadSeg(q, go){
@@ -1100,8 +1249,13 @@ function segTick(){
     if (t < a - 0.5) { au.currentTime = a; return; }
     st.s[segK] = t; pos = t - a;
   } else {
-    const g = q.sg[segK];
-    if (t >= segEnd(q, segK) - 0.15) {   // the segment's own content is over: its ads, when their start is known, are jumped
+    const g = q.sg[segK], pl = segPlays(q, segK), end = pl[pl.length - 1][1];
+    // Inside something the host put into this copy in the middle of the segment: on to where the show carries on.
+    let gi = t >= g[0] - 0.2 && t < pl[0][0] - 0.05 ? 0 : -1;
+    for (let n = 1; gi < 0 && n < pl.length; n++) if (t >= pl[n - 1][1] - 0.15 && t < pl[n][0] - 0.05) gi = n;
+    if (gi >= 0) { au.currentTime = pl[gi][0]; lastGood = pl[gi][0]; st.o[segK] = pl[gi][0]; return; }
+    const cur = pl.find(r => t < r[1] - 0.15); segSoon(cur ? cur[1] - 0.15 - t : 0);
+    if (t >= end - 0.15) {   // the segment's own content is over: its ads, when their start is known, are jumped
       delete st.o[segK];
       // Still original and the next segment starts right here (or you moved ahead into a later one): keep going without a jump.
       const j = q.sg.findIndex((x, n) => n > segK && t >= x[0] - 1.5 && t < x[1] - 1);
@@ -1138,32 +1292,34 @@ function segJump(d){
 }
 function segUI(){
   const q = Q[i]; if (!q || !inSeg) return; const n = q.sg.length, g = q.sg[segK];
-  $('segbox').hidden = false; $('segl').hidden = false;
+  $('segbox').hidden = false; $('sgt').hidden = false; $('segl').hidden = false;
   $('s').textContent = sub(q, i);
-  const hd = $('seghd'); hd.textContent = 'Segment ' + (segK + 1) + ' of ' + n + ' · ' + (segV === 's' ? 'Summary' : 'Original');
-  if (g[3]) { const sm = document.createElement('small'); sm.textContent = g[3]; hd.appendChild(sm); }
-  $('sgt').textContent = segV === 's' ? '▶ Play this segment in full' : '🔊 Summary of this segment instead';
+  const pips = $('segpips'); while (pips.children.length > n) pips.lastChild.remove(); while (pips.children.length < n) pips.appendChild(document.createElement('i'));
+  [...pips.children].forEach((el, k) => { el.className = k < segK ? 'd' : k === segK ? 'c' : ''; });
+  $('segn').textContent = 'Section ' + (segK + 1) + ' of ' + n; $('segm').textContent = segV === 's' ? '🔊 Summary' : 'Original';
+  $('segtt').textContent = g[3] || 'Section ' + (segK + 1);
+  $('sgt').textContent = segV === 's' ? '▶ Play this section in full' : '🔊 Summary of this section instead';
   const span = segSpan(); $('seek').min = 0; $('seek').max = Math.max(1, Math.floor(span)); $('len').textContent = f(span);
   $('back').textContent = segV === 's' ? '−10s' : '−30s'; $('fwd').textContent = segV === 's' ? '+10s' : '+30s';
-  $('b150').textContent = '⏮ segment'; $('f150').textContent = 'segment ⏭';
-  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: q.t, artist: (segV === 's' ? 'Summary · ' : '') + 'Segment ' + (segK + 1) + ' of ' + n + ' · ' + q.s, artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (e) {} }
+  $('b150').textContent = '⏮ section'; $('f150').textContent = 'section ⏭';
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: q.t, artist: 'Section ' + (segK + 1) + ' of ' + n + (g[3] ? ': ' + g[3] : '') + (segV === 's' ? ' · Summary' : ''), artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (e) {} }
   const box = $('segl'); box.innerHTML = '';
   const h = document.createElement('div'); h.className = 'seglh';
-  const hl = document.createElement('span'); hl.textContent = 'Segments';
+  const hl = document.createElement('span'); hl.textContent = 'Sections';
   const ao = document.createElement('button'); ao.type = 'button'; ao.textContent = 'All original'; ao.onclick = () => segAll('o');
   const as = document.createElement('button'); as.type = 'button'; as.textContent = 'All summaries'; as.onclick = () => segAll('s');
   h.append(hl, ao, as); box.appendChild(h);
   q.sg.forEach((x, k) => {
     const r = document.createElement('div'); r.className = 'sgr' + (k === segK ? ' cur' : '');
-    const nm = document.createElement('div'); nm.className = 'sgn'; nm.textContent = (k + 1) + '. ' + (x[3] || 'Segment ' + (k + 1));
-    const sm = document.createElement('small'); sm.textContent = f(x[0]) + ' · ' + f(segEnd(q, k) - x[0]) + ' long'; nm.appendChild(sm);
+    const nm = document.createElement('div'); nm.className = 'sgn'; nm.textContent = (k + 1) + '. ' + (x[3] || 'Section ' + (k + 1));
+    const sm = document.createElement('small'); sm.textContent = f(x[0]) + ' · ' + f(segPlays(q, k).reduce((n, r) => n + r[1] - r[0], 0)) + ' long'; nm.appendChild(sm);
     nm.onclick = () => segGo(k);
     const v = segMode(q, k), b = document.createElement('button'); b.type = 'button'; b.className = 'sgv' + (v === 's' ? ' s' : '');
-    b.textContent = v === 's' ? '🔊 Summary' : 'Original'; b.setAttribute('aria-label', 'Segment ' + (k + 1) + ' plays as ' + (v === 's' ? 'summary' : 'original') + '. Tap to switch.');
+    b.textContent = v === 's' ? '🔊 Summary' : 'Original'; b.setAttribute('aria-label', 'Section ' + (k + 1) + ' plays as ' + (v === 's' ? 'summary' : 'original') + '. Tap to switch.');
     b.onclick = () => segToggle(k);
     const ak = document.createElement('a'); ak.className = 'sga'; ak.textContent = '✦'; ak.target = '_blank'; ak.rel = 'noopener';
     ak.style.cssText = 'display:flex;align-items:center;justify-content:center;text-decoration:none';
-    ak.setAttribute('aria-label', 'Ask Claude about segment ' + (k + 1)); ak.href = 'https://claude.ai/new'; ak.onclick = function(){ this.href = askURL(q, k); };
+    ak.setAttribute('aria-label', 'Ask Claude about section ' + (k + 1)); ak.href = 'https://claude.ai/new'; ak.onclick = function(){ this.href = askURL(q, k); };
     r.append(nm, b, ak); box.appendChild(r);
   });
 }
@@ -1184,7 +1340,7 @@ function renderList(){
     const box = document.createElement('div'); box.className = 'lt';
     const a = document.createElement('span'); a.textContent = q.t; const b = document.createElement('small'); b.textContent = q.s + (rel(q) ? ' · ' + rel(q) : '') + (q.d ? ' · ' + f(q.d) : '');
     box.append(a, b);
-    if (isSeg(q)) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\u2702 ' + q.sg.length + ' segments'; b.appendChild(tg); }
+    if (isSeg(q)) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\u2702 ' + q.sg.length + ' sections'; b.appendChild(tg); }
     else if (q.sm && !q.sg && !H.has(q.id) && !epMode(q)) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\ud83d\udd0a summary'; b.appendChild(tg); }
     else if (SR[q.id]) { const tg = document.createElement('span'); tg.className = 'tag'; tg.textContent = '\u23f3 summary coming'; b.appendChild(tg); }
     const up = document.createElement('button'); up.className = 'mv'; up.textContent = '↑'; up.setAttribute('aria-label', 'Move up'); up.disabled = k === 0;
