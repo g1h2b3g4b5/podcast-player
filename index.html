@@ -1003,24 +1003,45 @@ async function fxGet(q){
   const fp = j && j.fp, same = j && Array.isArray(j.sg) && j.sg.length === base.length && !j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5);
   // ce: where the ads at the end of each segment begin (Ryan, Dec 4 2026: skip them). Measured on the summary run's copy.
   const ce = same && Array.isArray(j.ce) && j.ce.length === base.length ? j.ce : null;
+  if (!j) return { off: 1, blind: 1 };   // the times file did not arrive: whether they fit this copy is not known
   if (!fp) return { off: 1, ce };   // no fingerprints: a show served as one fixed file, the measured times fit as they are
-  if (!(fp.b > 0) || !Array.isArray(fp.k) || fp.k.length !== base.length || !Array.isArray(j.sg) || j.sg.length !== base.length || j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5)) return { off: 1 };
+  if (!(fp.b > 0) || !Array.isArray(fp.k) || fp.k.length !== base.length || !Array.isArray(j.sg) || j.sg.length !== base.length || j.sg.some((g, k) => Math.abs(g[0] - base[k][0]) > 0.5)) return { off: 1, blind: 1 };
   // The copy comes from "Saved copies" below (usually already saved ahead of time). Not saved yet and the host serves the
   // very file the run measured: stream it now with its times as they are; it is saved for next time in the background.
   let blob;
   try { blob = await keepFetch(q, fp.n); } catch (e) { if (e && e.same) return { off: 1, ce }; throw e; }
   const al = await lineUp(blob, fp, base, ce);
-  if (!al) return blob.size === fp.n ? { url: URL.createObjectURL(blob), sg: base, ce } : { off: 1 };   // not lined up: the ad cuts would not fit this copy either, so none are used
+  if (!al) return blob.size === fp.n ? { url: URL.createObjectURL(blob), sg: base, ce } : { off: 1, blind: 1 };   // not lined up: the ad cuts would not fit this copy either, so none are used
   return { url: URL.createObjectURL(blob), sg: al.sg, ce: al.ce, skip: al.skip || null };
 }
+// Not lined up (blind: no signal, the copy could not be fetched, nothing fits) although the host changes the file: the
+// measured times do not fit what plays. Dec 18 2026 (Ryan: Ben Shapiro began 90 seconds into the monologue, and the ad
+// break did not fall on the section break): the measured copy began with 90 seconds of ads and the one that played
+// with none. So the first segment then starts at the very beginning (ads may play; no words of the show are lost),
+// and lining up is tried again in the background (fxRetry), taking effect at the next segment start.
+function fxApply(q, x){
+  if (x.url) { if (!q.sg0) q.sg0 = q.sg; q.sg = x.sg; return; }
+  const b = q.sg0 || q.sg;
+  if (x.blind && b[0] && b[0][0] > 0) { if (!q.sg0) q.sg0 = q.sg; q.sg = b.map((g, k) => k ? g : [0, g[1], g[2], g[3]]); }
+}
 function fxEnsure(q){
-  const id = q.id; if (FX[id]) return Promise.resolve(FX[id]);
-  if (!fxJob[id]) fxJob[id] = fxGet(q).catch(() => ({ off: 1 })).then(x => {
+  const id = q.id; if (FX[id]) { fxApply(q, FX[id]); return Promise.resolve(FX[id]); }
+  if (!fxJob[id]) fxJob[id] = fxGet(q).catch(() => ({ off: 1, blind: 1 })).then(x => {
+    if (x.blind) x.at = Date.now();
     FX[id] = x; delete fxJob[id]; delete fxPct[id];
-    if (x.url) { if (!q.sg0) q.sg0 = q.sg; q.sg = x.sg; if (Q[i] === q && inSeg) segUI(); }
+    fxApply(q, x); if ((x.url || x.blind) && Q[i] === q && inSeg) segUI();
     return x;
   });
   return fxJob[id];
+}
+const fxRe = {};
+function fxRetry(q){
+  const id = q.id, x = FX[id];
+  if (!x || !x.blind || fxRe[id] || fxJob[id] || !navigator.onLine || Date.now() - (x.at || 0) < 120000) return;
+  fxRe[id] = fxGet(q).catch(() => null).then(y => {
+    delete fxRe[id]; delete fxPct[id];
+    if (y && !y.blind) FX[id] = y; else if (FX[id] && FX[id].blind) FX[id].at = Date.now();
+  });
 }
 function fxShow(){ if (!fxWait) return; const pc = fxPct[fxWait]; $('st').classList.remove('err'); $('st').textContent = 'Getting this episode ready' + (pc ? ' (' + pc + '%)' : '') + (wantPlay ? '…' : '. Tap ▶ to play when it is.'); }
 // While something plays, fetch the next unfinished segmented episode so it starts without a wait.
@@ -1252,7 +1273,8 @@ function loadSeg(q, go){
   segStart(go);
 }
 function segStart(go){
-  const q = Q[i], st = segSt(q), g = q.sg[segK]; st.k = segK; saveSeg();
+  const q = Q[i], st = segSt(q); if (FX[q.id]) { fxApply(q, FX[q.id]); fxRetry(q); }   // the queue's own times may have come back (a section switch): this copy's again
+  const g = q.sg[segK]; st.k = segK; saveSeg();
   segV = segMode(q, segK);
   clearTimeout(retryTimer); tries = 0; pastEnd = 0; heardSec = 0; lastTU = -1; wantPlay = !!go; $('st').classList.remove('err');
   // The original plays from this phone's own lined-up copy of the episode; until that is ready, wait (see fxGet).
