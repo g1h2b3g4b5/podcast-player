@@ -318,15 +318,17 @@ def fetch(D):
                         continue
                     f = f"{c['id']}-{k}.jpg"
                     m['file'] = f
+                    u = re.sub(r'name=\w+', 'name=small', m['url']) if 'name=' in m['url'] else m['url'] + ('&' if '?' in m['url'] else '?') + 'name=small'
+                    m['src'] = u          # the exact link that downloaded: the player shows this picture (Dec 18, 2026)
                     if not os.path.exists(f'{D}/img/{f}'):
                         try:
-                            u = re.sub(r'name=\w+', 'name=small', m['url']) if 'name=' in m['url'] else m['url'] + ('&' if '?' in m['url'] else '?') + 'name=small'
                             raw_img = fetch_url(u)
                             open(f'{D}/img/{f}', 'wb').write(raw_img)
                             imgs.append({'file': f'{D}/img/{f}', 'key': f, 'who': c['name'], 'alt': m.get('alt', ''), 'kind': m['kind'],
                                          'post': c['text'][:200]})
                         except Exception:
                             m['file'] = None
+                            m.pop('src', None)
         out[x['h']] = {'name': x['name'], 'items': items, 'all': [str(p['t'].get('id')) for p in x['raw']], 'top': x['top'], 'of': len(x['raw'])}
         if x['mins']:
             out[x['h']]['mins'] = x['mins']
@@ -473,6 +475,21 @@ def fit(data, desc, interp, heard, ct):
                     heard.setdefault(c['id'], {'n': c['name'], 'in': a['name'], 's': snippet(c), 'd': ct.strftime('%Y-%m-%d')})
 
 
+def pics_of(it):
+    """Dec 18, 2026 (Ryan): the pictures of the parts of a post that are read in full, for the player to show while
+    that post is read: [[link, kind, alt], ...]. Only pictures that downloaded (and so were described) are listed,
+    and only from the posts after the last already-heard one, as item_paras reads them."""
+    ch = it.get('chain') or []
+    cut = max((i for i, c in enumerate(ch) if c.get('heard')), default=None)
+    out = []
+    for c in (ch[cut + 1:] if cut is not None else ch):
+        for m in c.get('media') or []:
+            u = m.get('src') if m.get('file') else None
+            if isinstance(u, str) and u.startswith('https://pbs.twimg.com/'):
+                out.append([u, m.get('kind') or 'photo', re.sub(r'\s+', ' ', str(m.get('alt') or '')).strip()[:300]])
+    return out[:12]
+
+
 def build(D):
     data = json.load(open(f'{D}/tw.json'))
     desc = lqart.load(f'{D}/desc.json', {}) or {}
@@ -495,18 +512,22 @@ def build(D):
         iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{day}'.encode()).hexdigest()[:14]
         if any(x['id'] == iid for x in items):
             iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{data["at"]}'.encode()).hexdigest()[:14]   # a second run the same day
-        paras = [head(a, ct)]
+        paras, im = [head(a, ct)], []
         for k, it in enumerate(a['items']):
+            s0 = len(paras)
             if k:
                 paras.append('Next post.')
             paras += item_paras(name, it, desc, interp, h)
+            pics = pics_of(it)
+            if pics and len(paras) > s0 + (1 if k else 0):
+                im.append([s0, len(paras), pics])   # paragraphs s0 .. len-1 (from its "Next post.") show these pictures
         n, t, rows = lqart.words(paras), 0.0, []
         for x in paras:
             rows.append([round(t), x])
             t += len(x.split()) / WPM * 60
         secs = round(n / WPM * 60)
         stamp = NOW.strftime('%Y-%m-%dT%H:%M:%S.000Z')
-        writes.append({'op': 'set', 'collection': 'deep', 'doc_id': 'bf-' + iid[2:], 'data': {'p': rows, 'at': ISO(NOW), 'src': 'art', 'full': 1, 'dur': secs}})
+        writes.append({'op': 'set', 'collection': 'deep', 'doc_id': 'bf-' + iid[2:], 'data': dict({'p': rows, 'at': ISO(NOW), 'src': 'art', 'full': 1, 'dur': secs}, **({'im': im} if im else {}))})
         writes.append({'op': 'set', 'collection': 'state', 'doc_id': iid, 'data': {'s': 'later', 'at': stamp, 'm': 'f'}})
         items.append({'id': iid, 'title': f'{name} on X · {label}', 'ch': f'{name} on X', 'pub': ISO(NOW), 'url': f'https://x.com/{h}',
                       'desc': f'{len(a["items"])} posts read aloud, pictures described.', 'art': 1, 'tw': 1, 'x': h, 'words': n, 'dur': secs})

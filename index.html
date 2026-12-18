@@ -108,12 +108,29 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 /* Short screens: smaller symbols so the grid can give the Finished bar its room. */
 @media(max-height:720px){.grid{min-height:300px}#play{font-size:44px}#prev,#next{font-size:34px}button{font-size:26px}.spd span{font-size:30px}.spd small{font-size:13px}.fn{min-height:88px;font-size:25px}.drive.seg .fn{min-height:80px;font-size:22px}}
 @media(max-height:850px){.drive.sum #play{font-size:48px}.drive.sum #prev,.drive.sum #next{font-size:36px}.drive.sum .spd span{font-size:32px}.drive.sum .spd small{font-size:13px}}
+/* Dec 18, 2026 (Ryan): the pictures of the tweet being read. A tile beside the title that is exactly as tall as the
+   title block (the title keeps to one line and the line under it to one line while it shows), so the header never
+   grows and the big buttons and Finished keep every pixel. It shows only pictures that have already loaded and
+   cycles through them. Tap: full screen. */
+.pic{flex:0 0 auto;align-self:stretch;position:relative;width:84px;min-height:40px;padding:0;margin:0 2px 0 0;border-radius:10px;overflow:hidden;background:var(--bt);box-shadow:inset 0 0 0 1px var(--ln)}
+.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.drive.haspic .hd h1{-webkit-line-clamp:1}
+.drive.haspic .hd p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pic b,.pic i{position:absolute;bottom:3px;font:700 11px/1 system-ui,sans-serif;font-style:normal;padding:3px 5px;border-radius:8px;background:rgba(0,0,0,.66);color:#fff}
+.pic b{right:3px}.pic b:empty{display:none}.pic i{left:3px;display:none}.pic.vd i{display:block}
+.picv{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.94);display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom))}
+.picv[hidden]{display:none}
+.picv img{flex:1;min-height:0;width:100%;object-fit:contain}
+.picv p{margin:8px 4px 0;color:#ddd;font-size:15px;text-align:center;max-height:22vh;overflow-y:auto}.picv p:empty{display:none}
+.picvbar{display:flex;gap:10px;align-items:center;margin-top:10px}
+.picvbar button{flex:1;min-height:64px;font-size:22px;background:#2a2f37;color:#fff;box-shadow:none}
+.picvbar span{color:#ccc;font-size:15px;min-width:4.5em;text-align:center}.picvbar span:empty{display:none}
 .empty{margin:auto;text-align:center;color:var(--mu);max-width:32ch;font-size:15px}
 </style>
 </head>
 <body>
 <div class="drive" id="drive">
-  <div class="hd"><div><h1 id="t">No episodes yet</h1><p id="s"></p></div><a id="ask" class="ct ask" href="https://claude.ai/new" target="_blank" rel="noopener" aria-label="Ask Claude about this episode">✦</a><button id="ct" class="ct" aria-label="Copy episode title">⧉</button></div>
+  <div class="hd"><div><h1 id="t">No episodes yet</h1><p id="s"></p></div><button id="pic" class="pic" type="button" hidden aria-label="Show this post's picture full screen"><img id="picimg" alt="" referrerpolicy="no-referrer"><i>▶</i><b id="picn"></b></button><a id="ask" class="ct ask" href="https://claude.ai/new" target="_blank" rel="noopener" aria-label="Ask Claude about this episode">✦</a><button id="ct" class="ct" aria-label="Copy episode title">⧉</button></div>
   <div class="segbox" id="segbox" hidden>
     <div class="segpips" id="segpips" aria-hidden="true"></div>
     <div class="seghd"><span id="segn"></span><span id="segm" class="segm"></span></div>
@@ -150,6 +167,8 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 <ol id="list"></ol>
 <section id="pl" class="pl" hidden></section>
 <audio id="au" preload="auto"></audio>
+<div id="picv" class="picv" hidden role="dialog" aria-label="Picture from the post"><img id="picvimg" alt="" referrerpolicy="no-referrer"><p id="picvalt"></p>
+  <div class="picvbar"><button id="picvp" type="button" aria-label="Previous picture">‹</button><span id="picvn"></span><button id="picvx" type="button">✕ Close</button><button id="picvnx" type="button" aria-label="Next picture">›</button></div></div>
 <script type="module">
 // The episode list arrives in the link's #fragment (never sent to any server) and is kept on this phone.
 const $ = id => document.getElementById(id);
@@ -157,6 +176,90 @@ let au = $('au');   // let: the faster sound route can swap in a fresh element (
 const R = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const ls = { get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+
+// ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
+// The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
+// alt], ...]], ...]. They are fetched once per item (kept on this phone, so they still show offline) and shown in a
+// small tile beside the title while that post is read. Only pictures that have finished loading are shown, so a broken
+// or slow link never leaves an empty box; a picture that fails is simply skipped. Links other than X's own picture
+// server are ignored.
+const PICOK = u => typeof u === 'string' && /^https:\/\/pbs\.twimg\.com\/[^\s"'<>\\]+$/.test(u);
+const IMC = ls.get('pp-im', {});
+const imTry = {}, okPic = new Set(), badPic = new Map(), picWait = new Set();
+let picPost = '', picVisKey = '', picVis = [], picK = 0, picTimer = null, picvList = [], picvK = 0;
+const imUrl = q => { const m = /^a\/(bf-[\w-]+)\.mp3(?:\?|$)/.exec(String((q && q.sa) || '')); return m ? 'a/' + m[1] + '.json' : null; };
+function imClean(im){
+  if (!Array.isArray(im)) return [];
+  return im.filter(e => Array.isArray(e) && Number.isInteger(e[0]) && Number.isInteger(e[1]) && e[0] >= 0 && e[1] > e[0] && Array.isArray(e[2]))
+    .map(e => [e[0], e[1], e[2].filter(p => Array.isArray(p) && PICOK(p[0])).slice(0, 12).map(p => [p[0], String(p[1] || 'photo'), String(p[2] || '').slice(0, 300)])])
+    .filter(e => e[2].length);
+}
+function imGet(q){
+  const u = imUrl(q); if (!u || !q.id || IMC[q.id] || !navigator.onLine) return;
+  const now = Date.now(); if (imTry[q.id] && now - imTry[q.id] < 120e3) return; imTry[q.id] = now;
+  fetch(u).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !Array.isArray(j.sm) || !j.sm.length) return;
+    IMC[q.id] = { at: Date.now(), n: j.sm.length, im: imClean(j.im) };
+    const ks = Object.keys(IMC); if (ks.length > 80) ks.sort((a, b) => (IMC[a].at || 0) - (IMC[b].at || 0)).slice(0, ks.length - 80).forEach(k => delete IMC[k]);
+    ls.set('pp-im', IMC); picAhead(); showPics();
+  }).catch(() => {});
+}
+const picBad = u => { const t = badPic.get(u); return !!t && Date.now() - t < 600e3; };   // a failed picture is tried again after 10 minutes
+function picLoad(u){
+  if (okPic.has(u) || picBad(u) || picWait.has(u)) return;
+  picWait.add(u); const im = new Image(); im.referrerPolicy = 'no-referrer'; im.decoding = 'async';
+  im.onload = () => { picWait.delete(u); if (im.naturalWidth > 0) okPic.add(u); else badPic.set(u, Date.now()); showPics(); };
+  im.onerror = () => { picWait.delete(u); if (navigator.onLine) badPic.set(u, Date.now()); showPics(); };
+  im.src = u;
+}
+function picsOf(q, k){
+  const c = q && q.id && IMC[q.id], sm = sumOf(q);
+  if (!c || !Array.isArray(c.im) || !sm || (c.n && c.n !== sm.length)) return [];
+  const e = c.im.find(x => k >= x[0] && k < x[1]); return e ? e[2] : [];
+}
+function picAhead(){   // the next pictures load ahead (this item and the next one), so they are ready when their post comes
+  if (!navigator.onLine) return;
+  try { for (let k = i; k < Math.min(Q.length, i + 2); k++) { const c = Q[k] && Q[k].id && IMC[Q[k].id]; if (c && Array.isArray(c.im)) c.im.forEach(e => e[2].forEach(p => picLoad(p[0]))); } } catch (e) {}   // (not before the list is read)
+}
+function showPics(){ try { showPics1(); } catch (e) { try { $('pic').hidden = true; $('drive').classList.remove('haspic'); } catch (e2) {} } }   // pictures must never stop playback
+function showPics1(){
+  const q = Q[i], on = !!q && (inSA || inSum) && !$('drive').classList.contains('seg');
+  const all = on ? picsOf(q, sumK).filter(p => !picBad(p[0])) : [];
+  const post = all.map(p => p[0]).join(' ');
+  if (post !== picPost) { picPost = post; all.forEach(p => picLoad(p[0])); }
+  const vis = all.filter(p => okPic.has(p[0])), key = vis.map(p => p[0]).join(' ');
+  if (key === picVisKey) return;
+  const cur = picVis[picK] && picVis[picK][0];
+  picVisKey = key; picVis = vis; picK = Math.max(0, vis.findIndex(p => p[0] === cur));
+  clearInterval(picTimer); picTimer = null;
+  if (!vis.length) { $('pic').hidden = true; $('drive').classList.remove('haspic'); $('picimg').removeAttribute('src'); return; }
+  picDraw(); $('pic').hidden = false; $('drive').classList.add('haspic');
+  if (vis.length > 1) picTimer = setInterval(() => { picK = (picK + 1) % picVis.length; picDraw(); }, 6000);
+}
+function picDraw(){
+  const p = picVis[picK]; if (!p) return; const im = $('picimg');
+  if (im.getAttribute('src') !== p[0]) im.src = p[0];
+  im.alt = p[2] || ''; $('pic').classList.toggle('vd', p[1] !== 'photo');
+  $('picn').textContent = picVis.length > 1 ? (picK + 1) + '/' + picVis.length : '';
+}
+function picHide(){ clearInterval(picTimer); picTimer = null; picPost = ''; picVisKey = ''; picVis = []; picK = 0; $('pic').hidden = true; $('drive').classList.remove('haspic'); $('pic').classList.remove('vd'); $('picimg').removeAttribute('src'); picClose(); }
+$('picimg').onerror = () => { const u = $('picimg').getAttribute('src'); if (u) { okPic.delete(u); badPic.set(u, Date.now()); } picVisKey = null; showPics(); };   // null: always redraw
+function picvDraw(){
+  const p = picvList[picvK]; if (!p) { picClose(); return; }
+  $('picvimg').src = p[0]; $('picvimg').alt = p[2] || '';
+  $('picvalt').textContent = (p[1] !== 'photo' ? 'Opening frame of a video. ' : '') + (p[2] || '');
+  const many = picvList.length > 1; $('picvp').hidden = !many; $('picvnx').hidden = !many;
+  $('picvn').textContent = many ? (picvK + 1) + ' of ' + picvList.length : '';
+}
+function picClose(){ $('picv').hidden = true; $('picvimg').removeAttribute('src'); picvList = []; }
+$('pic').onclick = () => { if (!picVis.length) return; picvList = picVis.slice(); picvK = picK; picvDraw(); $('picv').hidden = false; };
+$('picvx').onclick = picClose;
+$('picvp').onclick = e => { e.stopPropagation(); picvK = (picvK - 1 + picvList.length) % picvList.length; picvDraw(); };
+$('picvnx').onclick = e => { e.stopPropagation(); picvK = (picvK + 1) % picvList.length; picvDraw(); };
+$('picv').onclick = e => { if (e.target === $('picv') || e.target === $('picvimg')) picClose(); };
+$('picvimg').onerror = () => { picvList.splice(picvK, 1); picvK = Math.min(picvK, picvList.length - 1); picvDraw(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('picv').hidden) picClose(); });
+window.addEventListener('online', () => { picPost = null; picVisKey = null; try { picAhead(); showPics(); } catch (e) {} });
 let hashOrderAt = 0;
 const unb64 = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const toItems = arr => arr.map(x => ({ id: x[0], t: x[1], s: x[2], a: x[3], d: x[4] || 0, p: x[5] || '', v: x[6] || '', sm: Array.isArray(x[7]) && x[7].length ? x[7] : null, sa: Array.isArray(x[8]) ? x[8][0] || '' : '', ss: Array.isArray(x[8]) && Array.isArray(x[8][1]) ? x[8][1] : null,
@@ -318,7 +421,7 @@ function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('me
 function load(k, go, t){
   chimeCancel();   // picking an item by hand during the chime: the chime's own move to the next item is dropped
   i = k; const q = Q[i]; if (!q) return;
-  stopSum(); inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('sgt').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
+  stopSum(); try { picHide(); } catch (e) {} inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('sgt').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
   if (isSeg(q)) { loadSeg(q, go); return; }
   if (useSA(q)) { loadSA(q, go, t); return; }
   if (useSummary(q) && synth) { enterSum(go); return; }
@@ -581,7 +684,7 @@ function saGet(url){
     if (b && b.size > 1000) { SAB[url] = URL.createObjectURL(b); const ks = Object.keys(SAB); if (ks.length > 12) ks.slice(0, ks.length - 12).forEach(k => { if (k !== (Q[i] && Q[i].sa)) { URL.revokeObjectURL(SAB[k]); delete SAB[k]; } }); }
   }).catch(() => {}).finally(() => { delete saJob[url]; });
 }
-function saAhead(){ let n = 0; for (let k = i; k < Q.length && n < 5; k++) { const q = Q[k]; if (q && q.sa && !(q.id && H.has(q.id)) && (useSA(q) || isSeg(q))) { saGet(q.sa); n++; } } }   // segment summaries too (Dec 14 2026)
+function saAhead(){ let n = 0; for (let k = i; k < Q.length && n < 5; k++) { const q = Q[k]; if (q && q.sa && !(q.id && H.has(q.id)) && (useSA(q) || isSeg(q))) { saGet(q.sa); try { imGet(q); } catch (e) {} n++; } } picAhead(); }   // segment summaries too (Dec 14 2026)
 const paraAt = (q, t) => { const ss = (q && q.ss) || []; let k = 0; while (k < ss.length - 1 && t + 0.3 >= ss[k + 1]) k++; return k; };
 function loadSA(q, go, t){
   inSA = true; inSum = false;
@@ -618,6 +721,7 @@ function showPara(){
   if (!inSA) { $('seek').max = sumTotal(sm); $('seek').value = sumBefore(sm, sumK) + sumChar; $('pos').textContent = '¶ ' + (sumK + 1); $('len').textContent = 'of ' + sm.length; }
   $('wo').hidden = !!q.a || !q.v; $('wo').disabled = WO.has(q.id); { const on = WO.has(q.id); $('wo').textContent = q.wl !== 2 ? (on ? '✓ Added to Full YouTube videos' : '＋ Add to Full YouTube videos') : (on ? '✓ Full video added to your Playlist' : '＋ Add full video to my Playlist'); } $('full').hidden = true; $('here').hidden = !q.a;
   $('here').textContent = String(q.id || '').startsWith('b-') ? '📖 Play the whole article instead' : '▶ Play the episode from ' + f(sm[sumK][0]);
+  try { imGet(q); } catch (e) {} showPics();
 }
 function enterSum(go){
   const q = Q[i]; inSum = true; wantPlay = false; lastGood = 0; startAt = 0; pastEnd = 0; clearTimeout(retryTimer); clearTimeout(kickTimer);
@@ -1268,7 +1372,7 @@ function segSpan(){ const q = Q[i]; if (segV !== 's') return segEnd(q, segK) - q
 function loadSeg(q, go){
   inSeg = true; const st = segSt(q);
   segK = Math.max(0, Math.min(q.sg.length - 1, st.k || 0));
-  $('drive').classList.remove('sum'); $('drive').classList.add('seg'); $('sumbox').hidden = true; labels(false);
+  $('drive').classList.remove('sum'); $('drive').classList.add('seg'); $('sumbox').hidden = true; labels(false); picHide();
   $('t').textContent = q.t;
   segStart(go);
 }

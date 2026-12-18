@@ -985,6 +985,8 @@ def publish(D, repo):
         out, at = None, pdate(doc.get('at'))
         if doc.get('p') and doc.get('sa') and os.path.exists(f'{dst}/{iid}.mp3'):
             out = {'sm': doc['p'], 'sa': doc['sa'], 'ss': doc.get('ss') or []}
+            if isinstance(doc.get('im'), list) and doc['im']:
+                out['im'] = doc['im']   # tweet pictures by paragraph range, shown by the player (Dec 18, 2026)
             if doc.get('sg'):
                 out['sg'] = doc['sg']
                 if doc.get('fp'):
