@@ -143,6 +143,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <div id="cp" class="hint" hidden></div>
   <div id="dl" class="hint" hidden></div>
   <div class="hint"><label><input type="checkbox" id="fsp"> Faster sound on the phone speaker (turn off if sound stops when the screen is off)</label></div>
+  <div class="hint"><label><input type="checkbox" id="rsm"> Start again by itself when another sound on the phone pauses it (after about 5 seconds)</label></div>
   <div class="segl" id="segl" hidden></div>
   <div class="hint" id="hint">Scroll down for the episode list; use ↑ ↓ there to change the order. Below it is the rest of your Playlist, where you can switch sections. Tap ▶ Play all in your queue to load a fresh list.</div>
 </div>
@@ -441,6 +442,8 @@ function advance(){
 au.onended = () => { if (chiming) { if (chimeJob) chimeJob.go(); return; } return (inSeg && segV === 's') ? segDone() : advance(); };
 // Safety net: still "playing" but stuck in the last stretch for 8+ seconds means the stream ended without saying so.
 setInterval(() => {
+  // Dec 18, 2026: the next item was told to start but did not (the phone refused it once): ask again while the gap is held open.
+  if (wantPlay && bridge && au.paused && !chiming && !fxWait && !inSum && Q[i] && heardSec < 0.5 && au.getAttribute('src') && !au.error) au.play().catch(() => {});
   if (!wantPlay || au.paused || !Q[i] || chiming) { stuckSince = 0; lastT = -1; return; }
   const t = au.currentTime;
   if (t !== lastT) { lastT = t; stuckSince = Date.now(); return; }
@@ -513,8 +516,11 @@ function fmtHeard(t){ t = Math.round(t / 60); const h = Math.floor(t / 60), m = 
 function doneMsg(){ heardTick(); return 'All done. Every episode in this list is finished. Active listening today: ' + fmtHeard(ls.get(dayKey(), 0) || 0) + '.'; }
 const synth = window.speechSynthesis || null;
 // A silent loop keeps Android's media controls and lock screen attached while the voice reads.
+// Dec 18, 2026 (Ryan: it still paused between items with the screen off): the loop was 1 second long, and Chrome on
+// Android does not count sound shorter than 5 seconds as playback (no lock-screen controls, nothing keeping the page
+// running), so in the gap between two items the phone could stop the page. It is 30 seconds long now.
 const sil = new Audio(); sil.loop = true;
-{ const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, s2) => [...s2].forEach((c, j) => b[o + j] = c.charCodeAt(0));
+{ const n = 240000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, s2) => [...s2].forEach((c, j) => b[o + j] = c.charCodeAt(0));
   w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
   sil.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); sil.volume = 0.01; }
@@ -1147,16 +1153,36 @@ function swapEl(){
   dlShow();
 }
 // While the fast output plays, the silent loop keeps the lock screen controls attached.
-function silSync(){ if (inSum) return; if ((au.__cap && !au.paused) || bridge) sil.play().catch(() => {}); else sil.pause(); }
+// Dec 18, 2026: it now plays whenever an item plays (not only on the fast output), so it is already going when the
+// item ends and there is no moment with nothing playing.
+function silSync(){ if (inSum) return; if (!au.paused || bridge) sil.play().catch(() => {}); else sil.pause(); }
 // Dec 16, 2026 (Ryan: at the end of a section it did not go on to the next one). Between one item and the next, nothing
 // played for a moment (and longer while the next section's text loaded), and with the screen off Android may then stop
 // letting the page start sound again. The silent loop now plays through that gap, until the next item is playing.
 let bridge = false, bridgeT = null;
-function holdOn(){ try { if (inSum) return; bridge = true; clearTimeout(bridgeT); bridgeT = setTimeout(() => { bridge = false; silSync(); }, 20000); sil.play().catch(() => {}); } catch (e) {} }
+function holdOn(){ try { if (inSum) return; bridge = true; clearTimeout(bridgeT); bridgeT = setTimeout(() => { bridge = false; silSync(); }, 45000); sil.play().catch(() => {}); } catch (e) {} }
+// ---- Start again after an interruption (Dec 18, 2026, Ryan: another sound on the phone pauses it and it stays paused).
+// Android pauses the player when another app takes the sound. After a short sound it normally starts the player again
+// itself, but not when the other app took the sound "for good" (many apps do, even for a few seconds). With the switch
+// on, a pause that neither you nor the player asked for is followed by up to three tries to start again (after 5, 15 and
+// 25 seconds). Starting again takes the sound back from the other app. Pausing by hand (here, the lock screen, a
+// headset button) is never undone. Off by default.
+let resOn = ls.get('pp-resume', false) === true, resT = null, resN = 0, resAt = 0;
+function resWatch(){
+  if (!resOn || !wantPlay || bridge || chiming || fxWait || inSum || au.ended || au.error || !au.getAttribute('src')) return;
+  const now = Date.now(); if (now - resAt > 120000) { resAt = now; resN = 0; }
+  if (resN >= 3) return;
+  clearTimeout(resT);
+  resT = setTimeout(() => {
+    if (!resOn || !wantPlay || !au.paused || bridge || chiming || fxWait || inSum || au.ended) return;
+    resN++; au.play().catch(() => { if (broken()) recover(); });
+  }, resN ? 10000 : 5000);
+}
 { const op = au.onplaying, pa = au.onpause;
-  au.onplaying = () => { op(); if (!chiming) bridge = false; route(); silSync(); checkSound(); };
-  au.onpause = () => { pa(); silSync(); };
+  au.onplaying = () => { op(); clearTimeout(resT); if (!chiming) bridge = false; route(); silSync(); checkSound(); };
+  au.onpause = () => { pa(); silSync(); resWatch(); };
   au.onloadstart = route; }
+{ const b = $('rsm'); if (b) { b.checked = resOn; b.onchange = () => { resOn = b.checked; ls.set('pp-resume', resOn); if (!resOn) clearTimeout(resT); }; } }
 { const b = $('fsp'); if (b) { b.checked = fastOn; b.onchange = () => { fastOn = b.checked; ls.set('pp-fastsnd', fastOn); if (fastOn) warm(); route(); }; } }
 // Shown under the controls: how many of the next five are on the phone.
 function dlShow(){
