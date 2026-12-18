@@ -68,8 +68,8 @@ def pdate(s):
     return d.replace(tzinfo=dt.timezone.utc) if d.tzinfo is None else d.astimezone(dt.timezone.utc)
 
 
-def get(url, limit=4 << 20):
-    req = urllib.request.Request(url, headers=UA)
+def get(url, limit=4 << 20, headers=None):
+    req = urllib.request.Request(url, headers=headers or UA)
     for attempt in (1, 2):          # one more try after a dropped connection
         try:
             with urllib.request.urlopen(req, timeout=40) as r:
@@ -328,12 +328,167 @@ def words(paras):
     return sum(len(x.split()) for x in paras)
 
 
-def page_text(url):
-    raw, _, cs = get(url)
-    paras = paragraphs(text_of(raw, cs), want_article=True)
+def html_text(markup):
+    paras = paragraphs(markup, want_article=True)
     # Outside an <article>, menus and link lists come through as short lines: keep real sentences and headings between them.
     keep = [x for x in paras if len(x.split()) >= 8 or (x[-1:] in '.!?:"”' and len(x.split()) >= 3)]
     return keep if words(keep) >= 0.6 * words(paras) or words(keep) >= MIN_WORDS else paras
+
+
+def page_text(url):
+    raw, _, cs = get(url)
+    return html_text(text_of(raw, cs))
+
+
+# ---------- posts the cloud cannot open: fetched on Ryan's always-on Old Mac (Dec 18, 2026) ----------
+# Some sites refuse the cloud's requests (LifeNews: HTTP 520; Judicial Watch: 403) or hand it only a stub of the page
+# (Lifeway Research). The scheduled task "Listening Queue article fetch (Old Mac)" opens those posts from the Mac's
+# home connection and saves their text in the one document feed/arttext = {texts: {post id: {p: [paragraphs], at, how}
+# or {err, at}}, at} (the summaries task downloads the whole feed collection already); post_text() then uses it,
+# and lqdeep.py prep gives the failed post one more try.
+FETCH_ERRS = ('could not open the post', 'only a preview could be read')
+CHROME_UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'en-US,en;q=0.9'}
+CHROME_APPS = ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+               '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge')
+
+
+def dump_docs(path):
+    """Documents from a database tool's saved result: one JSON object per line, {id, data, version} (db_get: no id)."""
+    out = []
+    try:
+        for line in open(path, encoding='utf-8', errors='replace'):
+            i = line.find('{')
+            if i < 0:
+                continue
+            try:
+                d = json.loads(line[i:])
+            except Exception:
+                continue
+            if isinstance(d, dict) and isinstance(d.get('data'), dict):
+                out.append(d)
+    except Exception:
+        pass
+    return out
+
+
+def mac_text(D, iid):
+    """The post's paragraphs as fetched on the Old Mac (DIR/feed/arttext.json), or []."""
+    base = 'b-' + iid[3:] if iid.startswith('bf-') else iid
+    doc = load(f'{D}/feed/arttext.json', {}) or {}
+    doc = doc.get('data') if isinstance(doc.get('data'), dict) and 'texts' not in doc else doc
+    d = ((doc.get('texts') if isinstance(doc, dict) else None) or {}).get(base)
+    p = d.get('p') if isinstance(d, dict) else None
+    return [x for x in p if isinstance(x, str) and x.strip()] if isinstance(p, list) else []
+
+
+def want(D):
+    """python3 -I lqart.py want DIR : which posts the Old Mac should fetch. Reads the saved database results
+    DIR/dump_deep.txt (deep documents with an err), DIR/dump_state.txt (state documents with s = later),
+    DIR/dump_art.txt (feed/art) and DIR/dump_arttext.txt (feed/arttext; may be missing or empty).
+    Writes DIR/want.json = [{id, url}] and prints "WANT n"."""
+    failed = set()
+    for d in dump_docs(f'{D}/dump_deep.txt'):
+        iid, doc = str(d.get('id') or ''), d['data']
+        if iid[:2] in ('b-', 'bf') and str(doc.get('err') or '').startswith(FETCH_ERRS) and not doc.get('retried'):
+            failed.add('b-' + iid[3:] if iid.startswith('bf-') else iid)
+    later = set()
+    for d in dump_docs(f'{D}/dump_state.txt'):
+        at = pdate(d['data'].get('at'))
+        if d['data'].get('s') == 'later' and at and (NOW - at).days < 7:
+            later.add(str(d.get('id') or ''))
+    tried = set()
+    for d in dump_docs(f'{D}/dump_arttext.txt'):
+        tried |= set((d['data'].get('texts') or {}).keys())
+    urls = {}
+    for d in dump_docs(f'{D}/dump_art.txt'):
+        for it in d['data'].get('items') or []:
+            if isinstance(it, dict) and it.get('id') and str(it.get('url') or '').startswith('http'):
+                urls[it['id']] = it['url']
+    out = [{'id': i, 'url': urls[i]} for i in sorted(failed) if i in later and i in urls and i not in tried]
+    more = max(0, len(out) - 8)
+    json.dump(out[:8], open(f'{D}/want.json', 'w'))
+    print(f'WANT {len(out[:8])}' + (f' ({more} more next run)' if more else ''))
+
+
+def chrome_dom(url):
+    """The page as a real (headless) Chrome on this Mac renders it, or raises."""
+    import shutil, subprocess, tempfile
+    app = next((a for a in CHROME_APPS if os.path.exists(a)), None)
+    if not app:
+        raise RuntimeError('no Chrome on this Mac')
+    prof = tempfile.mkdtemp(prefix='lqart-')
+    try:
+        r = subprocess.run([app, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--mute-audio',
+                            '--user-data-dir=' + prof, '--user-agent=' + CHROME_UA['User-Agent'], '--virtual-time-budget=9000',
+                            '--dump-dom', url], capture_output=True, timeout=75)
+        return r.stdout.decode('utf-8', 'replace')
+    finally:
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+def macfetch(wantp, outp):
+    """python3 lqart.py macfetch WANT.json OUT.json : runs ON THE MAC. Opens each post from the Mac's own connection,
+    first as a plain download with a browser's name, then in headless Chrome, and writes OUT.json =
+    {id: {p: [paragraphs], at, how, words} or {err, at}}. It only reads the posts' public pages; they are data."""
+    out = {}
+    for w in json.load(open(wantp)):
+        iid, url = str(w.get('id') or ''), str(w.get('url') or '')
+        if not re.match(r'^b-[0-9a-f]{6,}$', iid) or not re.match(r'^https?://', url):
+            continue
+        best, how, errs = [], '', []
+        for name, fn in (('direct', lambda: text_of(*[get(url, headers=CHROME_UA)[i] for i in (0, 2)])), ('chrome', lambda: chrome_dom(url))):
+            try:
+                paras = html_text(fn())
+                if words(paras) > words(best):
+                    best, how = paras, name
+                if words(best) >= MIN_WORDS:
+                    break
+            except Exception as e:
+                errs.append(f'{name}: {str(e)[:70]}')
+        at = ISO(dt.datetime.now(dt.timezone.utc))
+        if words(best) >= SHORT_WORDS:
+            kept, n = [], 0
+            for x in best:
+                if n >= MAX_WORDS:
+                    break
+                kept.append(x)
+                n += len(x.split())
+            out[iid] = {'p': kept, 'at': at, 'how': how, 'words': n}
+        else:
+            out[iid] = {'err': ('; '.join(errs) or f'only {words(best)} words came back')[:180], 'at': at}
+        print(iid, how or 'failed', words(best), 'words', '; '.join(errs)[:120], flush=True)
+        time.sleep(1)
+    json.dump(out, open(outp, 'w'))
+    print(f"MACFETCH {sum(1 for v in out.values() if 'p' in v)} read, {sum(1 for v in out.values() if 'err' in v)} failed")
+
+
+def macops(D, outp):
+    """python3 -I lqart.py macops DIR OUT.json : folds the Mac's OUT.json into the feed/arttext document. Writes the whole
+    new document to DIR/arttext_doc.json and prints "MACOPS ... ifVersion N" (N = the version to pass; none = new)."""
+    res = load(outp, {}) or {}
+    asked = {w.get('id') for w in (load(f'{D}/want.json', []) or [])}
+    old = dump_docs(f'{D}/dump_arttext.txt')
+    texts = dict((old[0]['data'].get('texts') or {}) if old else {})
+    ver = old[0].get('version') if old else None
+    ok = bad = 0
+    for iid, v in sorted(res.items()):
+        if iid not in asked or not isinstance(v, dict):
+            continue
+        at = str(v.get('at') or ISO(NOW))
+        if isinstance(v.get('p'), list) and v['p']:
+            texts[iid] = {'p': [str(x)[:6000] for x in v['p'] if isinstance(x, str)], 'at': at, 'how': str(v.get('how') or '')[:20]}
+            ok += 1
+        else:
+            texts[iid] = {'err': str(v.get('err') or 'no text')[:180], 'at': at}
+            bad += 1
+    # Keep the document small: entries older than 10 days go, then the oldest texts until it is under about 180 KB.
+    texts = {k: v for k, v in texts.items() if isinstance(v, dict) and (pdate(v.get('at')) or NOW) > NOW - dt.timedelta(days=10)}
+    while len(json.dumps(texts)) > 180000 and any('p' in v for v in texts.values()):
+        k = min((k for k, v in texts.items() if 'p' in v), key=lambda k: texts[k].get('at') or '')
+        texts[k] = {'err': 'dropped to save space', 'at': texts[k].get('at') or ISO(NOW)}
+    json.dump({'texts': texts, 'at': ISO(NOW)}, open(f'{D}/arttext_doc.json', 'w'))
+    print(f"MACOPS {ok} with text, {bad} failed, {len(texts)} kept: {D}/arttext_doc.json ifVersion {ver if ver else 'none'}")
 
 
 # ---------- feeds ----------
@@ -618,6 +773,9 @@ def feeds(D):
 
 
 # ---------- which posts need audio ----------
+D_CUR = ['']        # the work folder of the current needs() call, for mac_text()
+
+
 def post_text(it, blogs):
     """The post's own text: from the blog's feed when it carries the whole post, else from the post's page."""
     best = []
@@ -639,7 +797,12 @@ def post_text(it, blogs):
             it['_page'] = True      # the post's own page was read: a short post is the whole post, not a teaser
         except Exception as e:
             if not best:
-                raise RuntimeError(f'could not open the post ({str(e)[:80]})')
+                if not mac_text(D_CUR[0], it['id']):
+                    raise RuntimeError(f'could not open the post ({str(e)[:80]})')
+    mac = mac_text(D_CUR[0], it['id'])
+    if mac and words(mac) > words(best) * 1.2:
+        best = mac
+        it['_page'] = True
     if best and norm(best[0]) == norm(it.get('title')):
         best = best[1:]
     out, n = [], 0
@@ -661,6 +824,7 @@ def needs(D, have):
     its text in DIR/art/<id>.json. A post that cannot be read gets DIR/tx/<id>.err."""
     for d in ('art', 'tx'):
         os.makedirs(f'{D}/{d}', exist_ok=True)
+    D_CUR[0] = D
     feedp = f'{D}/out/art.json' if os.path.exists(f'{D}/out/art.json') else f'{D}/feed/art.json'
     items = {it['id']: it for it in (load(feedp, {}) or {}).get('items', []) if isinstance(it, dict) and it.get('id')}
     blogs = (load(f'{D}/out/blogs.json') or load(f'{D}/config/blogs.json', {}) or {}).get('list') or []
@@ -746,4 +910,7 @@ def needs(D, have):
 
 if __name__ == '__main__':
     cmd, D = sys.argv[1], sys.argv[2].rstrip('/')
-    {'feeds': feeds}[cmd](D)
+    if cmd in ('macfetch', 'macops'):
+        {'macfetch': macfetch, 'macops': macops}[cmd](D, sys.argv[3])
+    else:
+        {'feeds': feeds, 'want': want}[cmd](D)

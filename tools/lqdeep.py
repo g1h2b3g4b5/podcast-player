@@ -127,6 +127,16 @@ def prep(D):
             rv = json.load(open(p)) if os.path.exists(p) else {}
             retry[iid] = (rv.get('version') if isinstance(rv, dict) else None) or 1
             continue
+        # A blog post the cloud could not open gets one more try once the Old Mac has fetched its text (feed/arttext).
+        if (iid[:2] in ('b-', 'bf') and str(doc.get('err') or '').startswith(('could not open the post', 'only a preview could be read'))
+                and not doc.get('retried')):
+            ad = load(f'{D}/feed/arttext.json', {}) or {}
+            ad = ad.get('data') if isinstance(ad.get('data'), dict) and 'texts' not in ad else ad
+            mt = ((ad.get('texts') if isinstance(ad, dict) else None) or {}).get('b-' + iid[3:] if iid.startswith('bf-') else iid)
+            if isinstance(mt, dict) and mt.get('p'):
+                rv = json.load(open(p)) if os.path.exists(p) else {}
+                retry[iid] = (rv.get('version') if isinstance(rv, dict) else None) or 1
+                continue
         have.add(iid)
     st, asked = {}, set()
     for p in glob.glob(f'{D}/state/*.json'):
@@ -210,6 +220,9 @@ def prep(D):
             print(f'player asked for {len(aw)} article versions; state batch: {D}/sbatch.json')
     except Exception as e:
         print(f'articles skipped this run: {str(e)[:160]}')
+    for a in arts:
+        if a['id'] in retry:
+            a['retry'] = retry[a['id']]
     need += arts
     json.dump(need, open(f'{D}/need.json', 'w'), indent=1)
     vids = [n['vid'] for n in need if n['kind'] == 'yt']
