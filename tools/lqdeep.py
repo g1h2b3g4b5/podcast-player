@@ -750,7 +750,12 @@ def finalize(D):
     print(f'summaries written: {okn} | problems: {errs or "none"} | batch files: {files or "none"}')
 
 
-VOICE_URL = 'https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-lessac-medium.tar.gz'
+# Dec 18 2026 (Ryan): the voice is Piper "Ryan high", spoken 1.5 times faster by the voice itself. He listens at
+# high speed, and the old voice (Lessac medium, stretched by the phone) was hard to follow there; of seven samples
+# he picked this one. Speech made fast is cleaner than speech sped up afterwards, so he can set the player lower.
+VOICE_URL = 'https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-ryan-high.tar.gz'
+VOICE_FILE = 'en-us-ryan-high.onnx'
+VOICE_SPEED = 1.5   # how much faster than its normal pace the voice speaks (pauses between sentences stay as they are)
 GAP = 0.7           # seconds of silence between paragraphs
 AUDIO_TAG = '&c=0'  # on every recording's address: this file has no chime of its own (the player adds one)
 
@@ -834,7 +839,7 @@ def spoken(text):
 
 def ensure_voice():
     vd = os.path.expanduser('~/.cache/lqvoice')
-    onnx = f'{vd}/en-us-lessac-medium.onnx'
+    onnx = f'{vd}/{VOICE_FILE}'
     try:
         import piper  # noqa
     except Exception:
@@ -854,10 +859,12 @@ def say_one(voice, iid, paras, outdir):
     import wave, hashlib, tempfile
     tmp = tempfile.mkdtemp()
     starts, t, wavs, rate = [], 0.0, [], 22050
+    from piper.config import SynthesisConfig
+    cfg = SynthesisConfig(length_scale=1 / VOICE_SPEED)
     for j, x in enumerate(paras):
         w = f'{tmp}/{j}.wav'
         with wave.open(w, 'wb') as f:
-            voice.synthesize_wav(spoken(x), f)
+            voice.synthesize_wav(spoken(x), f, syn_config=cfg)
         with wave.open(w) as f:
             rate = f.getframerate(); d = f.getnframes() / rate
         starts.append(round(t, 2))
@@ -871,8 +878,8 @@ def say_one(voice, iid, paras, outdir):
             if j < len(wavs) - 1:
                 f.write(f"file '{gap}'\n")
     os.makedirs(outdir, exist_ok=True)
-    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '48k', f'{outdir}/{iid}.mp3'], check=True)
-    h = hashlib.sha1(('nochime1 ' + ' '.join(paras)).encode()).hexdigest()[:8]
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', f'{outdir}/{iid}.mp3'], check=True)
+    h = hashlib.sha1(('ryan15 ' + ' '.join(paras)).encode()).hexdigest()[:8]
     return starts, round(t - GAP, 1), h
 
 
