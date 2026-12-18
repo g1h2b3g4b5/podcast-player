@@ -394,7 +394,7 @@ function finishNext(){
   if (q.id && !H.has(q.id)) { H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); fxPrune(); }
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
   if (k < Q.length) chimeThen(Q[k], () => { load(k, true); window.scrollTo(0, 0); });
-  else if (!nextSection()) { au.pause(); mark(); $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  else if (!nextSection()) { au.pause(); mark(); $('st').textContent = doneMsg(); }
 }
 $('fn').onclick = () => {
   const q = Q[i];
@@ -436,7 +436,7 @@ function advance(){
   if (i < Q.length - 1) {
     const k = i + 1;
     chimeThen(Q[k], () => { load(k, true); au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; }); });
-  } else if (!nextSection()) { wantPlay = false; $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  } else if (!nextSection()) { wantPlay = false; $('st').textContent = doneMsg(); }
 }
 au.onended = () => { if (chiming) { if (chimeJob) chimeJob.go(); return; } return (inSeg && segV === 's') ? segDone() : advance(); };
 // Safety net: still "playing" but stuck in the last stretch for 8+ seconds means the stream ended without saying so.
@@ -498,6 +498,19 @@ au.onseeked = () => { syncSession(); if (!au.paused || !wantPlay) pressDone(); }
 // Full episode / Play from here switch to the real audio (videos open on YouTube instead).
 const sumMode = ls.get('pp-sum', {});            // id -> paragraph index, or 'ep' once switched to the episode
 let inSum = false, sumK = 0, speaking = false, utt = null;
+// Dec 18, 2026 (Ryan): active listening time for the day, shown when the whole playlist is finished.
+// Counts real clock time while sound is playing (audio or read-aloud), kept per local day on this phone.
+const dayKey = () => { const d = new Date(); return 'pp-heard-' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+let heardAt = Date.now();
+function heardTick(){
+  const now = Date.now(), dt = (now - heardAt) / 1000; heardAt = now;
+  const on = speaking || (au && !au.paused && !au.ended && !chiming && au.getAttribute('src'));
+  if (on && dt > 0 && dt < 120) ls.set(dayKey(), (ls.get(dayKey(), 0) || 0) + dt);
+}
+setInterval(heardTick, 5000);
+document.addEventListener('visibilitychange', heardTick);
+function fmtHeard(t){ t = Math.round(t / 60); const h = Math.floor(t / 60), m = t % 60; return h ? h + 'h ' + String(m).padStart(2, '0') + 'm' : m + 'm'; }
+function doneMsg(){ heardTick(); return 'All done. Every episode in this list is finished. Active listening today: ' + fmtHeard(ls.get(dayKey(), 0) || 0) + '.'; }
 const synth = window.speechSynthesis || null;
 // A silent loop keeps Android's media controls and lock screen attached while the voice reads.
 const sil = new Audio(); sil.loop = true;
@@ -673,7 +686,7 @@ function sumDone(){
   pauseSum(); heard();
   let k = i + 1; while (k < Q.length && H.has(Q[k].id)) k++;
   if (k < Q.length) chimeThen(Q[k], () => { load(k, true); window.scrollTo(0, 0); });
-  else if (!nextSection()) { $('st').textContent = 'All done. Every episode in this list is finished.'; }
+  else if (!nextSection()) { $('st').textContent = doneMsg(); }
 }
 function toEpisode(at){
   const q = Q[i], sm = sumOf(q); if (!q) return;
@@ -1422,7 +1435,7 @@ function nextSection(){
     if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
       // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
       hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…'; holdOn();
-      hydrate(sec).then(() => { if (!nextSection()) { wantPlay = false; au.pause(); $('st').textContent = 'All done. Every episode in this list is finished.'; } });
+      hydrate(sec).then(() => { if (!nextSection()) { wantPlay = false; au.pause(); $('st').textContent = doneMsg(); } });
       return true;
     }
     let items; try { items = toItems(sec[3]); } catch (e) { continue; }
