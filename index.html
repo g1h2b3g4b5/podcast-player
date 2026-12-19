@@ -790,6 +790,20 @@ function notePlace(){
   sumChar = at;
 }
 function pauseSum(){ notePlace(); speaking = false; utt = null; if (synth) synth.cancel(); sil.pause(); $('play').textContent = '▶'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} }
+// Dec 19, 2026 (Ryan: the phone voice stopped every time he left the app or turned the screen off): Android's
+// browsers halt the phone's voice while the page is hidden, and no page can prevent that. So when the page is hidden
+// while the voice is reading, the place is noted then, and the reading picks up from there as soon as the player is
+// back on screen. If the voice is in fact still going (some phones keep it), nothing is restarted.
+let sumBack = null;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (inSum && speaking) { notePlace(); sumBack = { q: Q[i] && Q[i].id, k: sumK, c: sumChar }; } return; }
+  const b = sumBack; sumBack = null;
+  if (!b || !inSum || !Q[i] || Q[i].id !== b.q) return;
+  if (synth && synth.speaking && !synth.paused && speaking) return;
+  if (!speaking && $('play').textContent === '▶' && !/voice stopped/.test($('st').textContent)) return;   // paused on purpose meanwhile
+  if (synth) synth.cancel();
+  $('st').textContent = ''; speakPara(sumK, sumChar);
+});
 function stopSum(){ if (inSum || speaking) pauseSum(); inSum = false; }
 function jumpPara(d){ const sm = sumOf(Q[i]); if (!sm) return; sumChar = 0; sumK = Math.max(0, Math.min(sm.length - 1, sumK + d)); saveSum(); showPara(); if (speaking) speakPara(sumK); }
 function sumDone(){
