@@ -508,7 +508,7 @@ $('fn').onclick = () => {
 function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
 $('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
 $('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
-$('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-120); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(120);
+$('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-skipSmall()); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-skipBig()); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(skipSmall()); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(skipBig());
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
@@ -708,9 +708,13 @@ function jumpSA(d){
 }  // a video has nothing else to play, so it always reads its summary
 function saveSum(){ const q = Q[i]; if (q && inSum) { delete sumMode[q.id]; sumMode[q.id] = sumK; const ks = Object.keys(sumMode); if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(x => delete sumMode[x]); ls.set('pp-sum', sumMode); } }
 function voice(){ const vs = synth.getVoices() || []; return vs.find(v => /^en[-_]US/i.test(v.lang) && /natural|neural|online/i.test(v.name)) || vs.find(v => /^en[-_]US/i.test(v.lang) && v.localService) || vs.find(v => /^en/i.test(v.lang)) || null; }
+// Dec 19, 2026 (Ryan): audiobook parts (ids "lv-", from the queue's Audiobook section) skip 5 s and 30 s, no 2:00.
+const isBook = q => !!(q && q.id && String(q.id).startsWith('lv-'));
+const skipSmall = () => isBook(Q[i]) ? 5 : 30, skipBig = () => isBook(Q[i]) ? 30 : 120;
 function labels(on){
-  $('back').textContent = on ? '−1 ¶' : '−30s'; $('fwd').textContent = on ? '+1 ¶' : '+30s';
-  $('b150').textContent = on ? '−3 ¶' : '−2:00'; $('f150').textContent = on ? '+3 ¶' : '+2:00';
+  const bk = !on && isBook(Q[i]);
+  $('back').textContent = on ? '−1 ¶' : bk ? '−5s' : '−30s'; $('fwd').textContent = on ? '+1 ¶' : bk ? '+5s' : '+30s';
+  $('b150').textContent = on ? '−3 ¶' : bk ? '−30s' : '−2:00'; $('f150').textContent = on ? '+3 ¶' : bk ? '+30s' : '+2:00';
 }
 function showPara(){
   const q = Q[i], sm = sumOf(q); if (!sm) return;
