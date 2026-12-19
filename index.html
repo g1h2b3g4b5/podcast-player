@@ -174,6 +174,11 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
 const $ = id => document.getElementById(id);
 let au = $('au');   // let: the faster sound route can swap in a fresh element (see Faster sound)
 const R = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+// Dec 19, 2026 (Ryan): the audiobook (ids "lv-") keeps its own speed, which can also go below 1x; podcasts keep theirs.
+const BR = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+// The focus beat (id "fx-focus", from the queue's Focus Beat button) repeats until you move on; it is never marked heard.
+const isBook = q => !!(q && q.id && String(q.id).startsWith('lv-'));
+const isLoopQ = q => !!(q && q.id && String(q.id).startsWith('fx-'));
 const ls = { get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
@@ -320,7 +325,7 @@ if (Q) {
   ls.set('pp-queue', Q); history.replaceState(null, '', location.pathname);
 }
 else Q = ls.get('pp-queue', []);
-let pastEnd = 0, rate = +ls.get('pp-rate', 1) || 1, H = new Set(ls.get('pp-heard', [])), i = 0, startAt = 0, lastSave = 0, lastGood = 0, tries = 0, wantPlay = false, retryTimer = null;
+let brate = +ls.get('pp-brate', 1) || 1, pastEnd = 0, rate = +ls.get('pp-rate', 1) || 1, H = new Set(ls.get('pp-heard', [])), i = 0, startAt = 0, lastSave = 0, lastGood = 0, tries = 0, wantPlay = false, retryTimer = null;
 // Every episode remembers its own place, so skipping around never loses where you were in any of them.
 let P = ls.get('pp-posmap', {});
 const SG = ls.get('pp-seg', {});   // id -> { k: segment playing, m: {seg: 'o'|'s'}, o: {seg: place in original}, s: {seg: place in summary} }
@@ -380,9 +385,9 @@ async function flush(){
   } catch (e) {} finally { flushing = false; mark(); }
 }
 addEventListener('online', flush);
-function heard(){ const q = Q[i]; if (q && q.id && (inSA || inSum) && sumMode[q.id] !== 'ep') { sumMode[q.id] = 'sd'; ls.set('pp-sum', sumMode); delete P['S:' + q.id]; ls.set('pp-posmap', P); } if (!q || !q.id || H.has(q.id)) return; delete P[q.id]; ls.set('pp-posmap', P); H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); mark(); fxPrune(); }
+function heard(){ const q = Q[i]; if (isLoopQ(q)) return; if (q && q.id && (inSA || inSum) && sumMode[q.id] !== 'ep') { sumMode[q.id] = 'sd'; ls.set('pp-sum', sumMode); delete P['S:' + q.id]; ls.set('pp-posmap', P); } if (!q || !q.id || H.has(q.id)) return; delete P[q.id]; ls.set('pp-posmap', P); H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); mark(); fxPrune(); }
 function mark(){
-  $('rt').textContent = (inSum || inSA || segS()) ? 'voice ' + vrate.toFixed(1) + '×' : rate + '×';
+  $('rt').textContent = (inSum || inSA || segS()) ? 'voice ' + vrate.toFixed(1) + '×' : (isBook(Q[i]) ? brate : rate) + '×';
   [...$('list').children].forEach((li, k) => { li.classList.toggle('cur', k === i); li.classList.toggle('fin', H.has(Q[k].id)); li.classList.toggle('sv', !!(Q[k] && LOC[Q[k].id])); });
   const q = Q[i]; $('st').textContent = q && H.has(q.id) ? '✓ Finished' : '';
   const ob = ls.get('pp-outbox', []), cfg = loop();
@@ -396,6 +401,7 @@ function mark(){
   if (typeof keepSoon === 'function') try { keepSoon(); dlShow(); } catch (e) {}
 }
 function setRate(r){ rate = r; au.playbackRate = r; ls.set('pp-rate', r); mark(); }
+function setBRate(r){ brate = r; au.playbackRate = r; ls.set('pp-brate', r); mark(); }
 // Summaries have their own reading speed (0.5x to 2x). A change picks up from the last word spoken, not the paragraph start.
 let vrate = +ls.get('pp-vrate', 0.9) || 0.9, sumChar = 0, sawBoundary = false, spokeAt = 0, spokeFrom = 0;
 function setVRate(r){ vrate = Math.round(Math.max(0.5, Math.min(2, r)) * 10) / 10; ls.set('pp-vrate', vrate); if (inSA || segS()) au.playbackRate = vrate; mark(); if (inSum && speaking) { notePlace(); speakPara(sumK, sumChar); } }
@@ -429,7 +435,7 @@ function load(k, go, t){
   if (!q.a) { $('st').textContent = ''; $('t').textContent = q.t; $('s').textContent = sub(q, i); mark(); return; }
   if (t == null) t = resumeAt(q);
   clearTimeout(retryTimer); tries = 0; pastEnd = 0; heardSec = 0; lastTU = -1; wantPlay = !!go; lastGood = t || 0; $('st').classList.remove('err');
-  startAt = t || 0; au.src = LOC[q.id] || q.a; au.playbackRate = rate;
+  startAt = t || 0; au.src = LOC[q.id] || q.a; au.playbackRate = curRate(); au.loop = isLoopQ(q);
   $('t').textContent = q.t; $('s').textContent = sub(q, i);
   $('seek').value = 0; $('pos').textContent = f(startAt); $('len').textContent = q.d ? f(q.d) : '0:00';
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: q.t, artist: q.s, artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (e) {} }
@@ -462,8 +468,8 @@ $('ct').onclick = async () => {
   if (!ok) { const ta = document.createElement('textarea'); ta.value = q.t; document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); }
   $('ct').textContent = ok ? '✓' : '!'; $('ct').classList.toggle('ok', ok); setTimeout(() => { $('ct').textContent = '⧉'; $('ct').classList.remove('ok'); }, 1200);
 };
-$('slow').onclick = () => (inSum || inSA || segS()) ? setVRate(vrate - 0.1) : setRate(R.filter(x => x < rate).pop() || R[0]);
-$('fast').onclick = () => (inSum || inSA || segS()) ? setVRate(vrate + 0.1) : setRate(R.find(x => x > rate) || R[R.length - 1]);
+$('slow').onclick = () => (inSum || inSA || segS()) ? setVRate(vrate - 0.1) : isBook(Q[i]) ? setBRate(BR.filter(x => x < brate).pop() || BR[0]) : setRate(R.filter(x => x < rate).pop() || R[0]);
+$('fast').onclick = () => (inSum || inSA || segS()) ? setVRate(vrate + 0.1) : isBook(Q[i]) ? setBRate(BR.find(x => x > brate) || BR[BR.length - 1]) : setRate(R.find(x => x > rate) || R[R.length - 1]);
 function broken(){ return !!au.error || au.networkState === 3 || !au.currentSrc; }
 // Reload the same episode at the last good position (audio links can expire while paused, or the signal drops).
 function recover(){
@@ -709,7 +715,6 @@ function jumpSA(d){
 function saveSum(){ const q = Q[i]; if (q && inSum) { delete sumMode[q.id]; sumMode[q.id] = sumK; const ks = Object.keys(sumMode); if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(x => delete sumMode[x]); ls.set('pp-sum', sumMode); } }
 function voice(){ const vs = synth.getVoices() || []; return vs.find(v => /^en[-_]US/i.test(v.lang) && /natural|neural|online/i.test(v.name)) || vs.find(v => /^en[-_]US/i.test(v.lang) && v.localService) || vs.find(v => /^en/i.test(v.lang)) || null; }
 // Dec 19, 2026 (Ryan): audiobook parts (ids "lv-", from the queue's Audiobook section) skip 5 s and 30 s, no 2:00.
-const isBook = q => !!(q && q.id && String(q.id).startsWith('lv-'));
 const skipSmall = () => isBook(Q[i]) ? 5 : 30, skipBig = () => isBook(Q[i]) ? 30 : 120;
 function labels(on){
   const bk = !on && isBook(Q[i]);
@@ -1292,7 +1297,7 @@ function swapEl(){
   try { o.pause(); o.removeAttribute('src'); o.load(); } catch (e) {}
   if (o.replaceWith) { o.removeAttribute('id'); n.id = 'au'; o.replaceWith(n); }
   au = n; if (!inSum) sil.pause();
-  if (src) { if (!startAt && t) startAt = t; au.src = src; au.playbackRate = r; if (go) au.play().catch(() => {}); }
+  if (src) { if (!startAt && t) startAt = t; au.src = src; au.playbackRate = r; au.loop = o.loop; if (go) au.play().catch(() => {}); }
   dlShow();
 }
 // While the fast output plays, the silent loop keeps the lock screen controls attached.
@@ -1355,7 +1360,7 @@ function dlShow(){
 // this phone.
 function isSeg(q){ return !!(q && q.a && q.sa && Array.isArray(q.sg) && q.sg.length && Array.isArray(q.ss) && q.ss.length && !saFail.has(q.id) && q.sg.every(g => Array.isArray(g) && g[1] > g[0] && g[2] >= 0 && g[2] < q.ss.length)); }
 function segS(){ return inSeg && segV === 's'; }
-function curRate(){ return (inSA || segS()) ? vrate : rate; }
+function curRate(){ return (inSA || segS()) ? vrate : isBook(Q[i]) ? brate : rate; }
 function segSt(q){ const st = SG[q.id] = SG[q.id] || {}; st.m = st.m || {}; st.o = st.o || {}; st.s = st.s || {}; st.b = st.b || {}; return st; }
 function segMode(q, k){ const st = SG[q.id]; return (st && st.m && st.m[k]) || ((q.gf && k === 0) ? 'o' : q.gd === 's' ? 's' : 'o'); }
 function saveSeg(){ const ks = Object.keys(SG); if (ks.length > 120) ks.slice(0, ks.length - 120).forEach(x => delete SG[x]); ls.set('pp-seg', SG); }
@@ -1652,7 +1657,7 @@ function lfSum(q){   // seconds in this item's summary recording
   return v;
 }
 function lfOf(q, cur){   // -> [episode seconds left, summary seconds left, 1 when the length is not known]
-  if (!q || (q.id && H.has(q.id))) return [0, 0, 0];
+  if (!q || (q.id && H.has(q.id)) || isLoopQ(q)) return [0, 0, 0];
   const ct = cur ? (au.currentTime || lastGood || startAt || 0) : 0;
   if (isSeg(q)) {
     const st = SG[q.id] || {}, k0 = cur && inSeg ? segK : Math.max(0, Math.min(q.sg.length - 1, st.k || 0)); let e = 0, s = 0;
@@ -1694,7 +1699,7 @@ function lfOther(){   // the Playlist's other audio sections together, worked ou
   if (lfPL && Date.now() - lfPL.at < 60000 && lfPL.h === H.size) return lfPL.v;
   let v = null;
   if (PL && Array.isArray(PL.secs)) for (const sec of PL.secs) {
-    if (!Array.isArray(sec) || sec[0] === PL.cur) continue;
+    if (!Array.isArray(sec) || sec[0] === PL.cur || sec[0] === 'book' || sec[0] === 'focus') continue;   // the audiobook and focus beat are not Playlist time
     let r = null; try { r = lfSec(sec); } catch (e) {}
     if (r) { v = v || [0, 0, 0]; v[0] += r[0]; v[1] += r[1]; if (r[2]) v[2] = 1; }
   }
