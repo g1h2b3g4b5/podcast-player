@@ -322,6 +322,11 @@ function slotMerge(list, ids){
   const known = list.filter(q => pos.has(q.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
   let k = 0; return list.map(q => pos.has(q.id) ? known[k++] : q);
 }
+// Dec 20, 2026 (Ryan: "The player lost my spot in the audiobook"). The audiobook's place is now kept three ways: in the
+// usual place map, in its own key on this phone (pp-book, never trimmed), and sent to the queue through the Google Form
+// ("bp-<part>-<seconds>", on pause and every 5 minutes), which hands it back in every Play link as &bp=<part>~<secs>~<when>.
+// The newest of these wins.
+const bpHash = (() => { const m = location.hash.match(/[#&]bp=(lv-[\w-]+)~(\d+)~(\d+)/); return m ? { id: m[1], t: +m[2], at: +m[3] } : null; })();
 let Q = fromHash();
 const freshList = !!Q;
 // A list from the queue brings its own Playlist copy; one without it (an older queue page) clears the old copy.
@@ -352,10 +357,22 @@ let sumOpen = ls.get('pp-sumopen', false) === true;   // summary text is collaps
 const WO = new Set(ls.get('pp-wo', []));
 const savedPos = ls.get('pp-pos', null);
 if (savedPos && savedPos.id && P[savedPos.id] == null) P[savedPos.id] = savedPos.t || 0;
+let BK = ls.get('pp-book', null);
+if (bpHash && (!BK || bpHash.at > (BK.at || 0) + 60e3) && !H.has(bpHash.id)) { BK = bpHash; ls.set('pp-book', BK); P[BK.id] = BK.t; ls.set('pp-posmap', P); }
+if (BK && BK.id && !H.has(BK.id) && !P[BK.id] && BK.t > 0) P[BK.id] = BK.t;
 const resumeAt = q => (q && q.id && !H.has(q.id) && P[q.id]) || 0;
+// In a list of audiobook parts, start at the part you were in (not only the first one not yet finished).
+const bookStart = (list, k) => { const b = BK && BK.id && !H.has(BK.id) ? list.findIndex(q => q.id === BK.id) : -1; return b >= 0 ? b : k; };
+let bpSent = 0;
+function bookNote(q, t, now){   // send the audiobook's place to the queue (now = on pause; otherwise at most every 5 minutes)
+  if (!isBook(q) || !(t > 5) || H.has(q.id)) return;
+  BK = { id: q.id, t: Math.round(t), at: Date.now() }; ls.set('pp-book', BK);
+  if (!now && Date.now() - bpSent < 300e3) return;
+  bpSent = Date.now(); try { outboxAdd('bp-' + q.id + '-' + Math.round(t)); } catch (e) {}
+}
 if (freshList) {
   // A new Play all starts at the top of the queue: the first episode not yet finished, in queue order.
-  const k = Q.findIndex(q => !(q.id && H.has(q.id)));
+  const k = bookStart(Q, Q.findIndex(q => !(q.id && H.has(q.id))));
   i = k >= 0 ? k : 0; startAt = resumeAt(Q[i]);
 } else if (savedPos) {
   // Reopened from the home screen: pick up the episode that was playing.
@@ -370,6 +387,7 @@ function savePos(){
   const q = Q[i]; if (!q || chiming) return;
   const t = au.currentTime || lastGood || startAt || 0;
   ls.set('pp-pos', { id: q.id, t });
+  if (!inSA && !segS()) bookNote(q, t, au.paused);
   const key = (inSA || segS()) ? 'S:' + q.id : q.id;
   if (q.id && t > 0) {
     delete P[key]; P[key] = t;
@@ -524,7 +542,7 @@ $('fn').onclick = () => {
   finishNext();
 };
 function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
-$('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
+$('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const q = Q[i]; if (isBook(q)) { $('st').textContent = 'This is the first part in this list, so ⏮ does nothing here. To go back a whole part, use Back one part in the queue.'; return; } if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
 $('next').onclick = () => { const nk = nextIdx(i); if (nk >= 0) { load(nk, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
 $('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-skipSmall()); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-skipBig()); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(skipSmall()); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(skipBig());
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
@@ -1734,7 +1752,7 @@ async function switchTo(key){
   const cs = PL.secs.find(x => x[0] === PL.cur);
   if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, n) => [q.id, n])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
   items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
-  const k = items.findIndex(q => !(q.id && H.has(q.id))), f = k >= 0 ? k : 0;
+  const k = bookStart(items, items.findIndex(q => !(q.id && H.has(q.id)))), f = k >= 0 ? k : 0;
   Q = items; PL.cur = key;
   ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
   try { lfPL = null; } catch (e) {}
