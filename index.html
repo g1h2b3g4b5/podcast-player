@@ -1541,6 +1541,10 @@ function renderList(){
   mark();
 }
 // ---- The rest of the Playlist: every section as it was when Play was tapped. A section with audio can be switched to.
+// The label on the section in the player follows the big button above (Dec 20, 2026): "Playing now" only while it is
+// playing, "Paused" otherwise.
+const plNowTxt = () => $('play').textContent === '❚❚' ? 'Playing now' : 'Paused';
+new MutationObserver(() => { const n = document.querySelector('#pl summary i.now'); if (n) { const t = plNowTxt(); if (n.textContent !== t) n.textContent = t; } }).observe($('play'), { childList: true, characterData: true, subtree: true });
 function renderPL(){
   const box = $('pl');
   if (!PL || !Array.isArray(PL.secs) || !PL.secs.length) { box.hidden = true; return; }
@@ -1557,7 +1561,7 @@ function renderPL(){
     const dt = document.createElement('details'), sm = document.createElement('summary');
     const b = document.createElement('b'); b.textContent = name;
     let tl = ''; try { const r = can && !cur && left ? lfSec(sec) : null; if (r && r[0] + r[1] >= 30) tl = ' · ' + lfHM(r[0] + r[1]) + (r[2] ? '+' : ''); } catch (e) {}
-    const c = document.createElement('i'); c.textContent = cur ? 'Playing now' : String(can ? left : rows.length) + tl; if (cur) c.className = 'now';
+    const c = document.createElement('i'); c.textContent = cur ? plNowTxt() : String(can ? left : rows.length) + tl; if (cur) c.className = 'now';
     sm.append(b, c); dt.appendChild(sm);
     if (cur) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'This is the list above.'; dt.appendChild(p); }
     else if (!rows.length) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'Nothing here.'; dt.appendChild(p); }
@@ -1629,13 +1633,26 @@ function nextSection(){
   return false;
 }
 async function switchTo(key){
+  // Dec 20, 2026 (Ryan): switch right here instead of reloading the page. After a reload the browser no longer counts
+  // the tap on ▶ Play, so the new section loaded paused while the Playlist said "Playing now". Switching in place
+  // keeps the tap, so the section starts playing, the same way Keep going moves to the next section.
+  const ns = PL && Array.isArray(PL.secs) && PL.secs.find(x => x[0] === key);
+  if (!ns || !Array.isArray(ns[3]) || !ns[3].length) return;
+  try { savePos(); } catch (e) {}
+  if (ns[3].some(slimRow)) { $('st').textContent = 'Loading ' + ns[1] + '…'; await hydrate(ns); }
+  let items; try { items = toItems(ns[3]); } catch (e) { items = []; }
+  if (!items.length) { $('st').textContent = 'Nothing to play in ' + ns[1] + '.'; return; }
   // The section being left keeps the order it has now, for switching back to it.
   const cs = PL.secs.find(x => x[0] === PL.cur);
   if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, n) => [q.id, n])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
-  try { savePos(); } catch (e) {}
-  const ns = PL.secs.find(x => x[0] === key);
-  if (ns && Array.isArray(ns[3]) && ns[3].some(slimRow)) { $('st').textContent = 'Loading ' + ns[1] + '…'; await hydrate(ns); }
-  ls.set('pp-pl', PL); ls.set('pp-switch', key); location.reload();
+  items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
+  const k = items.findIndex(q => !(q.id && H.has(q.id))), f = k >= 0 ? k : 0;
+  Q = items; PL.cur = key;
+  ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
+  try { lfPL = null; } catch (e) {}
+  renderList(); renderPL();
+  load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0);
+  $('st').textContent = 'Now playing ' + ns[1] + '.';
 }
 // ---- Time left (Dec 16, 2026, Ryan): a readout under the time row of how much listening is left in this list, and in
 // the whole Playlist when other audio sections came along with it. Finished items count as nothing; a started one counts
