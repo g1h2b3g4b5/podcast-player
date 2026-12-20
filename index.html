@@ -388,7 +388,7 @@ addEventListener('online', flush);
 function heard(){ const q = Q[i]; if (isLoopQ(q)) return; if (q && q.id && (inSA || inSum) && sumMode[q.id] !== 'ep') { sumMode[q.id] = 'sd'; ls.set('pp-sum', sumMode); delete P['S:' + q.id]; ls.set('pp-posmap', P); } if (!q || !q.id || H.has(q.id)) return; delete P[q.id]; ls.set('pp-posmap', P); H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); mark(); fxPrune(); }
 function mark(){
   $('rt').textContent = (inSum || inSA || segS()) ? 'voice ' + vrate.toFixed(1) + '×' : (isBook(Q[i]) ? brate : rate) + '×';
-  [...$('list').children].forEach((li, k) => { li.classList.toggle('cur', k === i); li.classList.toggle('fin', H.has(Q[k].id)); li.classList.toggle('sv', !!(Q[k] && LOC[Q[k].id])); });
+  [...$('list').children].forEach((li, k) => { li.classList.toggle('cur', k === i); li.classList.toggle('fin', H.has(Q[k].id)); li.classList.toggle('sv', !!(Q[k] && LOC[Q[k].id])); li.style.display = k !== i && saWait(Q[k]) ? 'none' : ''; });
   const q = Q[i]; $('st').textContent = q && H.has(q.id) ? '✓ Finished' : '';
   const ob = ls.get('pp-outbox', []), cfg = loop();
   $('cp').hidden = !(cfg && ob.length); $('cp').textContent = ob.length + ' finished, waiting to sync to your queue';
@@ -425,12 +425,12 @@ function showAt(t){
 }
 function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) {} }
 function load(k, go, t){
-  chimeCancel();   // picking an item by hand during the chime: the chime's own move to the next item is dropped
+  chimeCancel(); waitId = null;   // picking an item by hand during the chime: the chime's own move to the next item is dropped
   i = k; const q = Q[i]; if (!q) return;
   stopSum(); try { picHide(); } catch (e) {} inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('sgt').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
   if (isSeg(q)) { loadSeg(q, go); return; }
-  if (useSA(q)) { loadSA(q, go, t); return; }
-  if (useSummary(q) && synth) { enterSum(go); return; }
+  if (sumItem(q) && q.sa && SAB[q.sa] && !saBad.has(q.sa)) { loadSA(q, go, t); return; }
+  if (sumItem(q)) { loadWait(k, go); return; }   // Dec 20, 2026: never the phone's voice (see "Saved summaries")
   $('drive').classList.remove('sum'); $('sumbox').hidden = true; labels(false);
   if (!q.a) { $('st').textContent = ''; $('t').textContent = q.t; $('s').textContent = sub(q, i); mark(); return; }
   if (t == null) t = resumeAt(q);
@@ -512,8 +512,8 @@ $('fn').onclick = () => {
   finishNext();
 };
 function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
-$('prev').onclick = () => { if (i > 0) { load(i - 1, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
-$('next').onclick = () => { if (i < Q.length - 1) { load(i + 1, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
+$('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const q = Q[i]; if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
+$('next').onclick = () => { const nk = nextIdx(i); if (nk >= 0) { load(nk, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
 $('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-skipSmall()); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-skipBig()); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(skipSmall()); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(skipBig());
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
@@ -543,8 +543,8 @@ function advance(){
   if (heardSec < 3) { noAudio(); return; }
   if (advancing) return; advancing = true; setTimeout(() => { advancing = false; }, 2500);
   clearTimeout(retryTimer); heard();
-  if (i < Q.length - 1) {
-    const k = i + 1;
+  const k = nextIdx(i);
+  if (k >= 0) {
     chimeThen(Q[k], () => { load(k, true); au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; }); });
   } else if (!nextSection()) { wantPlay = false; $('st').textContent = doneMsg(); }
 }
@@ -563,14 +563,14 @@ setInterval(() => {
 function stalled(){
   stuckSince = Date.now();
   if (tries < 3) { tries++; $('st').classList.remove('err'); $('st').textContent = 'Reconnecting…'; recover(); return; }
-  if (inSA) { saFail.add(Q[i].id); au.removeAttribute('src'); load(i, true); return; }   // recording won't come: the phone's voice reads it
+  if (inSA) { saDrop(Q[i]); au.removeAttribute('src'); load(i, true); return; }   // recording won't play: passed over (never the phone's voice)
   wantPlay = false; au.pause(); $('play').textContent = '▶';
   $('st').classList.add('err'); $('st').textContent = 'This episode would not load. Tap ▶ to try again, or ⏭ to skip it.';
 }
 au.onerror = () => {
   if (chiming) { if (chimeJob) chimeJob.go(); return; }
   if (!Q[i] || !au.getAttribute('src')) return;
-  if (inSA) { saFail.add(Q[i].id); const go = wantPlay; au.removeAttribute('src'); load(i, go); return; }
+  if (inSA) { saDrop(Q[i]); const go = wantPlay; au.removeAttribute('src'); load(i, go); return; }
   // A segment's summary would not load (its recording is published within the hour): carry on with the original.
   if (segS()) { saFail.add(Q[i].id); const go = wantPlay, k = segK; au.removeAttribute('src'); load(i, go, (Q[i].sg[k] || [0])[0]); $('st').textContent = 'The summary recording is not ready yet. Playing the original.'; return; }
   if (wantPlay && nearEnd()) { advance(); return; }
@@ -682,14 +682,89 @@ function chimeThen(q, fn){
   tm = setTimeout(go, 4500);   // never wait on the chime: if it cannot play, move on anyway
   try { chiming = true; au.src = CHIME; au.playbackRate = 1; const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!done) gap(900); }); } catch (e) { gap(900); }
 }
-const SAB = {}, saJob = {};
+// ---- Saved summaries (Dec 20, 2026, Ryan: "If it hasn't downloaded yet, don't show it in the playlist at all"; he does
+// not want the phone's voice reading summaries). Every unheard summary's recording in the list is saved on the phone
+// (cache pp-sa, kept across openings). Until it is saved, the summary is hidden from the list and passed over (it stays
+// unheard and appears as soon as its recording is saved). If a recording will not play, its copy is dropped and saved again.
+var SAB = {}, saJob = {};
+var SAC = 'pp-sa', saBad = new Set();
+var waitId = null, saAllBusy = false, saAgain = false;
 const saSrc = q => (q && SAB[q.sa]) || (q && q.sa);
+function sumItem(q){ try { return !!(q && sumOf(q) && !q.sg && (!q.a || (!epMode(q) && (!H.has(q.id) || sumMode[q.id] === 'sd')))); } catch (e) { return false; } }
+function saWait(q){ try { return !!(q && q.id && !H.has(q.id) && sumItem(q) && !(q.sa && SAB && SAB[q.sa] && !saBad.has(q.sa))); } catch (e) { return false; } }
+function nextIdx(from){ for (let k = from + 1; k < Q.length; k++) if (!saWait(Q[k])) return k; return from + 1 < Q.length ? from + 1 : -1; }
+function prevIdx(from){ for (let k = from - 1; k >= 0; k--) if (!saWait(Q[k])) return k; return -1; }
 function saGet(url){
-  if (!url || SAB[url] || saJob[url] || !navigator.onLine) return;
-  saJob[url] = fetch(url).then(r => r.ok ? r.blob() : null).then(b => {
-    if (b && b.size > 1000) { SAB[url] = URL.createObjectURL(b); const ks = Object.keys(SAB); if (ks.length > 12) ks.slice(0, ks.length - 12).forEach(k => { if (k !== (Q[i] && Q[i].sa)) { URL.revokeObjectURL(SAB[k]); delete SAB[k]; } }); }
-  }).catch(() => {}).finally(() => { delete saJob[url]; });
+  if (!url || SAB[url]) return Promise.resolve();
+  if (saJob[url]) return saJob[url];
+  return saJob[url] = (async () => {
+    let b = null;
+    try {
+      const c = await caches.open(SAC), hit = await c.match(url);
+      if (hit) b = await hit.blob();
+      if (!(b && b.size > 1000)) {
+        b = null; if (hit) await c.delete(url);
+        if (!navigator.onLine) return;
+        const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) return;
+        await c.put(url, r); const h2 = await c.match(url); b = h2 && await h2.blob();
+      }
+    } catch (e) { try { if (!b && navigator.onLine) { const r = await fetch(url); b = r.ok ? await r.blob() : null; } } catch (e2) {} }
+    if (b && b.size > 1000) { SAB[url] = URL.createObjectURL(b); saBad.delete(url); }
+  })().catch(() => {}).finally(() => { delete saJob[url]; });
 }
+function saDrop(q){
+  const u = q && q.sa; if (!u) return;
+  saBad.add(u); const b = SAB[u]; delete SAB[u];
+  if (b && au.getAttribute('src') !== b) try { URL.revokeObjectURL(b); } catch (e) {}
+  try { caches.open(SAC).then(c => c.delete(u)).catch(() => {}); } catch (e) {}
+}
+// The one playing was a summary still downloading: wait for its recording here, then play it; if it cannot be saved,
+// pass over it to the next one ready.
+function loadWait(k, go){
+  const q = Q[k], my = q.id; waitId = my; wantPlay = !!go;
+  try { au.pause(); au.removeAttribute('src'); } catch (e) {}
+  $('drive').classList.add('sum'); $('sumbox').hidden = true; labels(true);
+  $('t').textContent = q.t; $('s').textContent = 'Summary · ' + sub(q, k); mark();
+  $('st').textContent = 'Saving this summary’s recording to the phone…';
+  const pr = q.sa && !saBad.has(q.sa) && navigator.onLine ? saGet(q.sa) : Promise.resolve();
+  pr.then(() => {
+    if (waitId !== my || Q[i] !== q) return;
+    waitId = null;
+    if (q.sa && SAB[q.sa] && !saBad.has(q.sa)) { load(i, go); return; }
+    mark();
+    if (!go) { $('st').textContent = 'This summary’s recording is not on the phone yet. It will show up once it is saved.'; return; }
+    const j = nextIdx(i);
+    if (j >= 0 && j !== i) { load(j, true); au.play().catch(() => {}); return; }
+    if (!nextSection()) { wantPlay = false; $('st').textContent = 'The next summaries are still saving to the phone.'; }
+  });
+}
+async function saAll(){
+  if (saAllBusy) { saAgain = true; return; }
+  saAllBusy = true;
+  try {
+    do {
+      saAgain = false;
+      const want = [];
+      for (let m = 0; m < Q.length; m++) { const q = Q[(Math.max(0, i) + m) % Q.length]; if (q && q.sa && !H.has(q.id) && (sumItem(q) || isSeg(q)) && !SAB[q.sa] && !saBad.has(q.sa) && !want.includes(q.sa)) want.push(q.sa); }
+      if (!navigator.onLine && !want.length) break;
+      let n = 0;
+      const one = async () => { while (n < want.length) { const u = want[n++]; await saGet(u); if (SAB[u]) { mark(); const c = Q[i]; if (c && c.sa === u && au.paused && !wantPlay && !inSA && !inSum && !waitId && sumItem(c)) load(i, false); } } };
+      await Promise.all([one(), one()]);
+    } while (saAgain);
+    saPrune();
+  } catch (e) {} finally { saAllBusy = false; }
+}
+// Saved recordings no longer in the list or the Playlist (or already heard) are deleted from the phone.
+async function saPrune(){
+  const keep = new Set();
+  Q.forEach(q => { if (q && q.sa && !H.has(q.id)) keep.add(q.sa); });
+  try { (PL && Array.isArray(PL.secs) ? PL.secs : []).forEach(sec => (Array.isArray(sec[3]) ? sec[3] : []).forEach(r => { if (Array.isArray(r) && Array.isArray(r[8]) && r[8][0] && !H.has(r[0])) keep.add(r[8][0]); })); } catch (e) {}
+  const cur = Q[i] && Q[i].sa;
+  for (const u of Object.keys(SAB)) if (!keep.has(u) && u !== cur) { const b = SAB[u]; delete SAB[u]; if (au.getAttribute('src') !== b) try { URL.revokeObjectURL(b); } catch (e) {} }
+  try { const c = await caches.open(SAC); for (const r of await c.keys()) { const u = r.url.slice(r.url.indexOf('/a/') + 1); if (!keep.has(u) && u !== cur) await c.delete(r); } } catch (e) {}
+}
+addEventListener('online', () => { saBad.clear(); saAll(); });
+setInterval(() => { if (!document.hidden) saAll(); }, 60000);
 function saAhead(){ let n = 0; for (let k = i; k < Q.length && n < 5; k++) { const q = Q[k]; if (q && q.sa && !(q.id && H.has(q.id)) && (useSA(q) || isSeg(q))) { saGet(q.sa); try { imGet(q); } catch (e) {} n++; } } picAhead(); }   // segment summaries too (Dec 14 2026)
 const paraAt = (q, t) => { const ss = (q && q.ss) || []; let k = 0; while (k < ss.length - 1 && t + 0.3 >= ss[k + 1]) k++; return k; };
 function loadSA(q, go, t){
@@ -873,7 +948,7 @@ function frBtn(){
 // An article that came with both versions and is playing in full: switch to its summary right here.
 function psBtn(){
   const q = Q[i], b = $('ps');
-  b.hidden = !(isArt(q) && q.a && sumOf(q) && !q.sg && !inSum && !inSA && (synth || q.sa));
+  b.hidden = !(isArt(q) && q.a && sumOf(q) && !q.sg && !inSum && !inSA && q.sa && SAB[q.sa] && !saBad.has(q.sa));
 }
 $('ps').onclick = () => {
   const q = Q[i]; if (!isArt(q) || !q.a || !sumOf(q)) return;
@@ -1538,7 +1613,7 @@ function renderList(){
     box.onclick = () => { load(k, true); window.scrollTo(0, 0); };
     L.appendChild(li);
   });
-  mark();
+  mark(); saAll();
 }
 // ---- The rest of the Playlist: every section as it was when Play was tapped. A section with audio can be switched to.
 // The label on the section in the player follows the big button above (Dec 20, 2026): "Playing now" only while it is
