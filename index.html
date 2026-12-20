@@ -1675,16 +1675,21 @@ function renderPL(){
   const when = (today ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   n.textContent = 'As it was at ' + when + '. Tap \u27f3 Refresh for today\'s list.';
   box.append(ph, n);
+  // Dec 20, 2026 (Ryan: "file them all under Study Music"): the queue's YouTube study mixes and song lists (section 'study')
+  // show inside Study Music ('focus'), under the focus beat, not as a section of their own.
+  const studySec = PL.secs.find(x => x[0] === 'study'), studyRows = studySec && Array.isArray(studySec[3]) ? studySec[3].filter(r => Array.isArray(r) && typeof r[2] === 'string' && /^https:\/\/www\.youtube\.com\/(watch\?v=|watch_videos\?video_ids=)[\w,-]+$/.test(r[2])) : [];
   PL.secs.forEach(sec => {
+    if (sec[0] === 'study') return;
     // sec[2]: 1 = audio, can be switched to; 2 = audio, but the Playlist was too big to carry it here; 0 = videos.
     const key = sec[0], name = sec[1], can = sec[2] === 1 || sec[2] === true, big = sec[2] === 2, rows = Array.isArray(sec[3]) ? sec[3] : [], cur = key === PL.cur;
     const left = can ? rows.filter(r => !H.has(r[0])).length : rows.length;
     const dt = document.createElement('details'), sm = document.createElement('summary');
     const b = document.createElement('b'); b.textContent = name;
     let tl = ''; try { const r = can && !cur && left ? lfSec(sec) : null; if (r && r[0] + r[1] >= 30) tl = ' · ' + lfHM(r[0] + r[1]) + (r[2] ? '+' : ''); } catch (e) {}
-    const c = document.createElement('i'); c.textContent = cur ? plNowTxt() : String(can ? left : rows.length) + tl; if (cur) c.className = 'now';
+    const extra = key === 'focus' ? studyRows.length : 0;
+    const c = document.createElement('i'); c.textContent = cur ? plNowTxt() : String((can ? left : rows.length) + extra) + tl; if (cur) c.className = 'now';
     sm.append(b, c); dt.appendChild(sm);
-    if (cur) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'This is the list above.'; dt.appendChild(p); }
+    if (cur) { const p = document.createElement('div'); p.className = 'none'; p.textContent = key === 'focus' ? 'The focus beat is the list above.' : 'This is the list above.'; dt.appendChild(p); }
     else if (!rows.length) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'Nothing here.'; dt.appendChild(p); }
     else {
       if (can && left) { const go = document.createElement('button'); go.className = 'go'; go.type = 'button'; go.textContent = '▶ Play ' + name + ' (' + left + ')'; go.onclick = () => switchTo(key); dt.appendChild(go); }
@@ -1698,6 +1703,13 @@ function renderPL(){
         // Dec 20, 2026 (Ryan): tap any item of a section with audio to play it, finished ones too (to hear it again or see its pictures).
         if (can && r[0]) { li.style.cursor = 'pointer'; li.setAttribute('role', 'button'); li.tabIndex = 0; li.onclick = () => switchTo(key, r[0]); }
         ul.appendChild(li); });
+      dt.appendChild(ul);
+    }
+    if (extra) {
+      const p = document.createElement('div'); p.className = 'none'; p.textContent = 'On YouTube: tap one to open it, then Share \u2192 NewPipe.'; dt.appendChild(p);
+      const ul = document.createElement('ul');
+      studyRows.forEach(r => { const li = document.createElement('li'), a = document.createElement('a'); a.href = r[2]; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'display:block;color:inherit;text-decoration:none';
+        const t = document.createElement('span'); t.textContent = r[0]; const s2 = document.createElement('small'); s2.textContent = r[1] || ''; a.append(t, s2); li.appendChild(a); ul.appendChild(li); });
       dt.appendChild(ul);
     }
     box.appendChild(dt);
