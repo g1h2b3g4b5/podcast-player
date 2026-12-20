@@ -373,6 +373,7 @@ function bookNote(q, t, now){   // send the audiobook's place to the queue (now 
   bpSent = Date.now(); try { outboxAdd('bp-' + q.id + '-' + Math.round(t)); } catch (e) {}
 }
 if (freshList) {
+  ls.set('pp-back', null);
   // A new Play all starts at the top of the queue: the first episode not yet finished, in queue order.
   const k = bookStart(Q, Q.findIndex(q => !(q.id && H.has(q.id))));
   i = k >= 0 ? k : 0; startAt = resumeAt(Q[i]);
@@ -544,7 +545,9 @@ $('fn').onclick = () => {
   finishNext();
 };
 function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && segK < q.sg.length - 1 ? '✓ Done · next section (' + (segK + 2) + ' of ' + q.sg.length + ')' : '✓ Finished · next episode'; }
-$('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const q = Q[i]; if (isBook(q)) { $('st').textContent = 'This is the first part in this list, so ⏮ does nothing here. To go back a whole part, use Back one part in the queue.'; return; } if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
+// Dec 20, 2026 (Ryan): ⏮ on the first item of a section you moved to goes back to the item you came from (savePos in
+// switchTo keeps the audiobook's place, so coming back to it picks up where you were).
+$('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const bk = ls.get('pp-back', null); if (bk && bk.key && PL && PL.cur !== bk.key && Array.isArray(PL.secs) && PL.secs.some(x => x[0] === bk.key)) { switchTo(bk.key, bk.id); return; } const q = Q[i]; if (isBook(q)) { $('st').textContent = 'This is the first part in this list, so ⏮ does nothing here. To go back a whole part, use Back one part in the queue.'; return; } if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
 $('next').onclick = () => { const nk = nextIdx(i); if (nk >= 0) { load(nk, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
 $('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-skipSmall()); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-skipBig()); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(skipSmall()); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(skipBig());
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
@@ -1728,6 +1731,7 @@ function nextSection(){
     const n = (k + m) % PL.secs.length, sec = PL.secs[n];
     if (sec[2] === 2 && !big) big = sec[1];
     if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // videos, empty, or too big to carry
+    if (sec[0] === 'book' || sec[0] === 'focus') continue;   // Dec 20, 2026 (Ryan): the audiobook and focus beat start only when tapped
     if (!sec[3].some(r => !(r[0] && H.has(r[0])))) continue;   // all heard
     if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
       // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
@@ -1741,6 +1745,7 @@ function nextSection(){
     const cs = PL.secs[k];   // the section being left keeps the order it has now, as when switching by hand
     if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, m) => [q.id, m])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
     items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
+    ls.set('pp-back', { key: PL.cur, id: Q[i] && Q[i].id });
     Q = items; PL.cur = sec[0];
     ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
     renderList(); renderPL();
@@ -1750,7 +1755,7 @@ function nextSection(){
   if (big) setTimeout(() => { $('st').textContent = big + ' was too big to bring along. Tap its ▶ Play in your queue.'; }, 0);
   return false;
 }
-async function switchTo(key){
+async function switchTo(key, at){
   // Dec 20, 2026 (Ryan): switch right here instead of reloading the page. After a reload the browser no longer counts
   // the tap on ▶ Play, so the new section loaded paused while the Playlist said "Playing now". Switching in place
   // keeps the tap, so the section starts playing, the same way Keep going moves to the next section.
@@ -1764,7 +1769,9 @@ async function switchTo(key){
   const cs = PL.secs.find(x => x[0] === PL.cur);
   if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, n) => [q.id, n])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
   items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
-  const k = bookStart(items, items.findIndex(q => !(q.id && H.has(q.id)))), f = k >= 0 ? k : 0;
+  const ai = at ? items.findIndex(q => q.id === at) : -1;
+  const k = ai >= 0 ? ai : bookStart(items, items.findIndex(q => !(q.id && H.has(q.id)))), f = k >= 0 ? k : 0;
+  ls.set('pp-back', ai >= 0 ? null : { key: PL.cur, id: Q[i] && Q[i].id });
   Q = items; PL.cur = key;
   ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
   try { lfPL = null; } catch (e) {}
