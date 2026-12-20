@@ -644,6 +644,10 @@ def chunks(D):
         open(f'{D}/chunks/{iid}.txt', 'w').write('\n'.join(body))
         json.dump(starts, open(f'{D}/chunks/{iid}.starts', 'w'))
         jobs.append({'id': iid, 'parts': len(parts), 'file': f'{D}/chunks/{iid}.txt', 'out': f'{D}/sum/{iid}.json', 'chars': sum(len(x) for _, x in rows), 'short': max(end, n.get('dur') or 0) <= SHORT})
+    # Ryan, Dec 20 2026: podcasts are summarized before articles (blog posts), then the rest. Ids sort b- before
+    # p-, so without this the articles came first.
+    rank = lambda j: 0 if j['id'].startswith('p-') else 1 if j['id'].startswith('y-') else 2
+    jobs.sort(key=rank)   # stable: keeps the old order within each kind
     os.makedirs(f'{D}/sum', exist_ok=True)
     json.dump(jobs, open(f'{D}/jobs.json', 'w'), indent=1)
     print(f'{len(jobs)} transcripts ready to summarize:', ', '.join(f"{j['id']} (segments)" if j.get('seg') else f"{j['id']} ({j['parts']} parts)" for j in jobs))
