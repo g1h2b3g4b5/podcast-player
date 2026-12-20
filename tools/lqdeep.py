@@ -753,9 +753,10 @@ def finalize(D):
 # Dec 18 2026 (Ryan): the voice is Piper "Ryan high", spoken 1.5 times faster by the voice itself. He listens at
 # high speed, and the old voice (Lessac medium, stretched by the phone) was hard to follow there; of seven samples
 # he picked this one. Speech made fast is cleaner than speech sped up afterwards, so he can set the player lower.
+# Dec 20 2026 (Ryan): 1.5 was too fast; he chose to record new summaries slower, so 1.2 (older recordings stay as made).
 VOICE_URL = 'https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-ryan-high.tar.gz'
 VOICE_FILE = 'en-us-ryan-high.onnx'
-VOICE_SPEED = 1.5   # how much faster than its normal pace the voice speaks (pauses between sentences stay as they are)
+VOICE_SPEED = 1.2   # how much faster than its normal pace the voice speaks (pauses between sentences stay as they are)
 GAP = 0.7           # seconds of silence between paragraphs
 AUDIO_TAG = '&c=0'  # on every recording's address: this file has no chime of its own (the player adds one)
 
