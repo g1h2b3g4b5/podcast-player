@@ -1748,7 +1748,7 @@ function nextSection(){
     const n = (k + m) % PL.secs.length, sec = PL.secs[n];
     if (sec[2] === 2 && !big) big = sec[1];
     if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3]) || !sec[3].length) continue;   // videos, empty, or too big to carry
-    if (sec[0] === 'book' || sec[0] === 'focus') continue;   // Dec 20, 2026 (Ryan): the audiobook and focus beat start only when tapped
+    if (sec[0] === 'focus') continue;   // Dec 20, 2026 (Ryan): the focus beat starts only when tapped; the audiobook starts on its own, at his place
     if (!sec[3].some(r => !(r[0] && H.has(r[0])))) continue;   // all heard
     if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
       // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
@@ -1757,7 +1757,7 @@ function nextSection(){
       return true;
     }
     let items; try { items = toItems(sec[3]); } catch (e) { continue; }
-    const f = items.findIndex(q => !(q.id && H.has(q.id)));
+    const f = sec[0] === 'book' ? bookStart(items, items.findIndex(q => !(q.id && H.has(q.id)))) : items.findIndex(q => !(q.id && H.has(q.id)));
     if (f < 0) continue;
     const cs = PL.secs[k];   // the section being left keeps the order it has now, as when switching by hand
     if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, m) => [q.id, m])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
@@ -1766,7 +1766,7 @@ function nextSection(){
     Q = items; PL.cur = sec[0];
     ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
     renderList(); renderPL();
-    chimeThen(Q[f], () => { load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0); $('st').textContent = 'Now playing ' + sec[1] + '.'; });
+    chimeThen(Q[f], () => { load(f, true, Math.max(resumeAt(Q[f]), (BK && BK.id === Q[f].id && !H.has(BK.id) && BK.t) || 0)); window.scrollTo(0, 0); $('st').textContent = 'Now playing ' + sec[1] + '.'; });
     return true;
   }
   if (big) setTimeout(() => { $('st').textContent = big + ' was too big to bring along. Tap its ▶ Play in your queue.'; }, 0);
