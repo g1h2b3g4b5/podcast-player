@@ -25,6 +25,8 @@ ISO = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
 DAYS = 14           # posts newer than this are listed
 PER_BLOG = 10       # at most this many posts per blog
 KEEP_DAYS = 21      # a listed post stays this long even after it leaves the blog's feed
+FT_DAYS = 4         # the feed's text of a post is kept this many days (feed/art item 'ft'), for posts that leave the feed's first page
+FT_WORDS = 3000     # at most this many words of it
 WPM = 165           # read-aloud speed, for the estimated length
 MIN_WORDS = 120     # fewer words than this is only a teaser, not the post
 SHORT_WORDS = 40    # a post read from its own web page may be this short (Not the Bee briefs)
@@ -608,7 +610,7 @@ def resolve(q):
 
 ARCH_PAGES = 15     # older feed pages read per run when collecting a blog's whole archive
 ARCH_MAX = 150      # give up paging after this many pages
-OLD_PAGES = 60      # older feed pages looked at for one post that left the first page (older_feed_text)
+OLD_PAGES = 20      # older feed pages looked at for one post that left the first page (older_feed_text)
 
 
 def paged(feed, n):
@@ -728,11 +730,23 @@ def feeds(D):
             if n >= MIN_WORDS:
                 it['words'] = n
                 it['dur'] = round(min(n, MAX_WORDS) / WPM * 60)
+                if (NOW - e['pub']).days < FT_DAYS:
+                    # Dec 20, 2026: keep the feed's text of a recent post, so it can still be summarized after it
+                    # leaves the feed's first page (blogs like LifeNews turn automated readers away on their pages).
+                    ft, k = [], 0
+                    for x in paras:
+                        if k >= FT_WORDS:
+                            break
+                        ft.append(x)
+                        k += len(x.split())
+                    it['ft'] = ft
             items[it['id']] = it
     live = {norm(b['name']) for b in blogs}
     for i, it in old.items():             # posts that left the feed stay a while; a backlog post stays until he is done with it
         p = pdate(it.get('pub'))
         if i not in items and norm(it.get('ch')) in live and ((it.get('bk') and i not in fin) or (not it.get('bk') and p and (NOW - p).days < KEEP_DAYS)):
+            if it.get('ft') and not (p and (NOW - p).days < FT_DAYS and i not in fin):
+                it = {k: v for k, v in it.items() if k != 'ft'}     # the kept text is only needed for a few days
             items[i] = it
     for b in blogs:
         name = b['name']
@@ -793,6 +807,8 @@ def older_feed_text(feed, it):
         try:
             raw, _, _ = get(u)
             ents = parse_feed(raw)[2] if looks_like_feed(raw) else []
+        except urllib.error.HTTPError:
+            return []             # the site turns this reader away (LifeNews answers 520): asking more pages only waits
         except Exception:
             ents = []
         main = u.split('?')[0] == feed.split('?')[0]
@@ -823,6 +839,8 @@ def post_text(it, blogs):
                     best = paragraphs(e['html'])
         except Exception:
             pass
+        if not best and it.get('ft'):
+            best = [x for x in it['ft'] if isinstance(x, str) and x.strip()]
         if not best:
             best = older_feed_text(b['feed'], it)
     teaser = words(best) < 350 or bool(best and re.search(r'(\[…\]|\[\.\.\.\]|…|read more|continue reading)\W*$', best[-1], re.I))
