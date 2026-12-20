@@ -192,7 +192,13 @@ const PICOK = u => typeof u === 'string' && /^https:\/\/pbs\.twimg\.com\/[^\s"'<
 const IMC = ls.get('pp-im', {});
 const imTry = {}, okPic = new Set(), badPic = new Map(), picWait = new Set();
 let picPost = '', picVisKey = '', picVis = [], picK = 0, picTimer = null, picvList = [], picvK = 0;
-const imUrl = q => { const m = /^a\/(bf-[\w-]+)\.mp3(?:\?|$)/.exec(String((q && q.sa) || '')); return m ? 'a/' + m[1] + '.json' : null; };
+// Dec 20, 2026 (Ryan: the pictures weren't showing): the queue sends a day's tweets as a full read-aloud, which plays as
+// an ordinary episode (q.a = a/bf-<id>.mp3), not as a summary, so the pictures are also found by that address and the
+// post is worked out from the time played and the paragraph start times (ss) in the same a/bf-<id>.json.
+const bfRe = /^a\/(bf-[\w-]+)\.mp3(?:\?|$)/;
+const imSrc = q => { for (const u of [q && q.sa, q && q.a]) if (bfRe.test(String(u || ''))) return String(u); return null; };
+const imUrl = q => { const u = imSrc(q); return u ? 'a/' + bfRe.exec(u)[1] + '.json' : null; };
+const imHave = q => { const c = q && q.id && IMC[q.id]; return !!c && Array.isArray(c.ss); };
 function imClean(im){
   if (!Array.isArray(im)) return [];
   return im.filter(e => Array.isArray(e) && Number.isInteger(e[0]) && Number.isInteger(e[1]) && e[0] >= 0 && e[1] > e[0] && Array.isArray(e[2]))
@@ -200,11 +206,11 @@ function imClean(im){
     .filter(e => e[2].length);
 }
 function imGet(q){
-  const u = imUrl(q); if (!u || !q.id || IMC[q.id] || !navigator.onLine) return;
+  const u = imUrl(q); if (!u || !q.id || imHave(q) || !navigator.onLine) return;
   const now = Date.now(); if (imTry[q.id] && now - imTry[q.id] < 120e3) return; imTry[q.id] = now;
   fetch(u).then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !Array.isArray(j.sm) || !j.sm.length) return;
-    IMC[q.id] = { at: Date.now(), n: j.sm.length, im: imClean(j.im) };
+    IMC[q.id] = { at: Date.now(), n: j.sm.length, sa: String(j.sa || ''), ss: Array.isArray(j.ss) ? j.ss.filter(Number.isFinite) : [], im: imClean(j.im) };
     const ks = Object.keys(IMC); if (ks.length > 80) ks.sort((a, b) => (IMC[a].at || 0) - (IMC[b].at || 0)).slice(0, ks.length - 80).forEach(k => delete IMC[k]);
     ls.set('pp-im', IMC); picAhead(); showPics();
   }).catch(() => {});
@@ -222,14 +228,19 @@ function picsOf(q, k){
   if (!c || !Array.isArray(c.im) || !sm || (c.n && c.n !== sm.length)) return [];
   const e = c.im.find(x => k >= x[0] && k < x[1]); return e ? e[2] : [];
 }
+function picsPlaying(q){   // the full read-aloud playing as an episode: the post under the time played
+  const c = q && q.id && IMC[q.id];
+  if (!c || !Array.isArray(c.im) || !c.im.length || !Array.isArray(c.ss) || c.ss.length !== c.n || !q.a || c.sa !== q.a) return [];
+  const k = paraAt({ ss: c.ss }, au.currentTime || 0), e = c.im.find(x => k >= x[0] && k < x[1]); return e ? e[2] : [];
+}
 function picAhead(){   // the next pictures load ahead (this item and the next one), so they are ready when their post comes
   if (!navigator.onLine) return;
   try { for (let k = i; k < Math.min(Q.length, i + 2); k++) { const c = Q[k] && Q[k].id && IMC[Q[k].id]; if (c && Array.isArray(c.im)) c.im.forEach(e => e[2].forEach(p => picLoad(p[0]))); } } catch (e) {}   // (not before the list is read)
 }
 function showPics(){ try { showPics1(); } catch (e) { try { $('pic').hidden = true; $('drive').classList.remove('haspic'); } catch (e2) {} } }   // pictures must never stop playback
 function showPics1(){
-  const q = Q[i], on = !!q && (inSA || inSum) && !$('drive').classList.contains('seg');
-  const all = on ? picsOf(q, sumK).filter(p => !picBad(p[0])) : [];
+  const q = Q[i], seg = inSeg || $('drive').classList.contains('seg');
+  const all = (!q || seg ? [] : (inSA || inSum) ? picsOf(q, sumK) : picsPlaying(q)).filter(p => !picBad(p[0]));
   const post = all.map(p => p[0]).join(' ');
   if (post !== picPost) { picPost = post; all.forEach(p => picLoad(p[0])); }
   const vis = all.filter(p => okPic.has(p[0])), key = vis.map(p => p[0]).join(' ');
@@ -440,6 +451,7 @@ function load(k, go, t){
   $('seek').value = 0; $('pos').textContent = f(startAt); $('len').textContent = q.d ? f(q.d) : '0:00';
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: q.t, artist: q.s, artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (e) {} }
   mark(); savePos();
+  try { imGet(q); if (Q[i + 1]) imGet(Q[i + 1]); picAhead(); } catch (e) {} showPics();
   if (go) au.play().catch(() => { $('play').textContent = '▶'; });
 }
 // ---- Ask Claude: opens a new Claude chat with the episode (or the segment playing) already described, ready for a question.
@@ -586,6 +598,7 @@ au.ontimeupdate = () => {
   if (inSeg) { segTick(); return; }
   $('seek').value = Math.floor(au.currentTime); $('pos').textContent = f(au.currentTime); if (au.currentTime > 0) lastGood = au.currentTime;
   if (inSA) { const k = paraAt(Q[i], au.currentTime); if (k !== sumK) { sumK = k; showPara(); } }
+  else showPics();   // tweet pictures for a full read-aloud playing as an episode
   // Finished = heard the last 10% by actually listening: the player must have been past 90% for
   // 3 seconds of natural playback, so a +2:00 tap that lands near the end does not cross it off.
   if (au.duration && au.currentTime >= au.duration * 0.9) { if (!pastEnd) pastEnd = Date.now(); else if (Date.now() - pastEnd > 3000) heard(); }
