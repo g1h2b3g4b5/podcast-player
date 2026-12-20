@@ -1,6 +1,6 @@
 // Keeps the player page itself available offline. Audio is never cached here (the page keeps its own lined-up
 // copies of segmented episodes in the 'pp-audio' cache and its saved summary recordings in 'pp-sa', both left alone).
-const C = 'pp-v55', FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const C = 'pp-v56', FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C && k !== 'pp-audio' && k !== 'pp-sa').map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
