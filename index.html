@@ -49,6 +49,8 @@ ol{list-style:none;margin:0 auto;padding:0 12px 28px;max-width:720px}
 .pl summary{padding:15px 4px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:8px}
 .pl summary b{font-weight:600;flex:1;min-width:0}.pl summary i{font-style:normal;font-weight:500;color:var(--mu);font-size:14px}
 .pl summary i.now{color:var(--ok)}
+.pl .ph{display:flex;align-items:center;gap:8px;margin:6px 4px 2px}.pl .ph h2{flex:1;margin:0}
+.pl .rf{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:22px;font-weight:600;font-size:15px;color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac);text-decoration:none}
 .pl .go{width:100%;min-height:56px;font-size:18px;color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac);margin:0 0 10px}
 .pl ul{list-style:none;margin:0;padding:0 4px 12px}.pl ul li{display:block;cursor:default;padding:8px 0;border-bottom:1px solid var(--ln)}.pl ul li:last-child{border-bottom:0}
 .pl ul li small{display:block;color:var(--mu);font-size:13px}.pl ul li.h{opacity:.55}
@@ -1649,17 +1651,27 @@ function renderList(){
 // ---- The rest of the Playlist: every section as it was when Play was tapped. A section with audio can be switched to.
 // The label on the section in the player follows the big button above (Dec 20, 2026): "Playing now" only while it is
 // playing, "Paused" otherwise.
+const QUEUE_URL = 'https://claude.ai/artifact/1Qds5TKY8wpgDiEpPQ9rvY';
 const plNowTxt = () => $('play').textContent === '❚❚' ? 'Playing now' : 'Paused';
 new MutationObserver(() => { const n = document.querySelector('#pl summary i.now'); if (n) { const t = plNowTxt(); if (n.textContent !== t) n.textContent = t; } }).observe($('play'), { childList: true, characterData: true, subtree: true });
 function renderPL(){
   const box = $('pl');
-  if (!PL || !Array.isArray(PL.secs) || !PL.secs.length) { box.hidden = true; return; }
   box.hidden = false; box.innerHTML = '';
+  // Refresh (Ryan, Dec 20, 2026): the player can't read the queue's own storage, so this opens the Listening Queue at
+  // #pr-<section playing now>; the queue then shows one big button that comes back here with today's list for that
+  // section (the very link its own Play button holds, so the same rules as Play all).
+  const ph = document.createElement('div'); ph.className = 'ph';
+  const h = document.createElement('h2'); h.textContent = 'Your Playlist';
+  const rf = document.createElement('a'); rf.className = 'rf'; rf.target = '_blank'; rf.rel = 'noopener'; rf.textContent = '\u27f3 Refresh';
+  rf.href = QUEUE_URL + '#pr-' + (PL && /^[a-z]+$/.test(PL.cur || '') ? PL.cur : 'podcasts');
+  rf.setAttribute('aria-label', 'Refresh: get today\'s Playlist from your queue');
+  ph.append(h, rf);
+  const n = document.createElement('p'); n.className = 'hint';
+  if (!PL || !Array.isArray(PL.secs) || !PL.secs.length) { n.textContent = 'Tap \u27f3 Refresh to bring in your Playlist from your queue.'; box.append(ph, n); return; }
   const d = new Date(PL.at), today = d.toDateString() === new Date().toDateString();
   const when = (today ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const h = document.createElement('h2'); h.textContent = 'Your Playlist';
-  const n = document.createElement('p'); n.className = 'hint'; n.textContent = 'As it was at ' + when + '. Tap ▶ Play all in your queue for a fresh copy.';
-  box.append(h, n);
+  n.textContent = 'As it was at ' + when + '. Tap \u27f3 Refresh for today\'s list.';
+  box.append(ph, n);
   PL.secs.forEach(sec => {
     // sec[2]: 1 = audio, can be switched to; 2 = audio, but the Playlist was too big to carry it here; 0 = videos.
     const key = sec[0], name = sec[1], can = sec[2] === 1 || sec[2] === true, big = sec[2] === 2, rows = Array.isArray(sec[3]) ? sec[3] : [], cur = key === PL.cur;
