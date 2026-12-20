@@ -608,6 +608,7 @@ def resolve(q):
 
 ARCH_PAGES = 15     # older feed pages read per run when collecting a blog's whole archive
 ARCH_MAX = 150      # give up paging after this many pages
+OLD_PAGES = 60      # older feed pages looked at for one post that left the first page (older_feed_text)
 
 
 def paged(feed, n):
@@ -776,6 +777,40 @@ def feeds(D):
 D_CUR = ['']        # the work folder of the current needs() call, for mac_text()
 
 
+def older_feed_text(feed, it):
+    """Dec 20, 2026: a post that has already left the first page of its blog's feed. Some blogs (LifeNews, Judicial
+    Watch) turn away automated readers on their pages but give the whole post in their feed, so look for it in the
+    feed of the post's day (WordPress /YYYY/MM/DD/feed/) and in the feed's older pages, stopping once the pages are
+    older than the post. Returns its paragraphs, or [] when not found."""
+    pub = pdate(it.get('pub'))
+    tries = []
+    m = re.match(r'^(https?://[^/]+)/(\d{4})/(\d{2})/(\d{2})/', str(it.get('url') or ''))
+    if m:
+        day = f'{m.group(1)}/{m.group(2)}/{m.group(3)}/{m.group(4)}/feed/'
+        tries += [day] + [paged(day, n) for n in range(2, 6)]
+    tries += [paged(feed, n) for n in range(2, OLD_PAGES + 1)]
+    for u in tries:
+        try:
+            raw, _, _ = get(u)
+            ents = parse_feed(raw)[2] if looks_like_feed(raw) else []
+        except Exception:
+            ents = []
+        main = u.split('?')[0] == feed.split('?')[0]
+        if not ents:
+            if main:
+                break             # past the main feed's last page
+            continue              # a day feed that is missing or has no more pages: go on
+        for e in ents:
+            if aid(e['link']) == it['id'] and e['html']:
+                return paragraphs(e['html'])
+        if main and pub:
+            dates = [e['pub'] for e in ents if e['pub']]
+            if dates and max(dates) < pub - dt.timedelta(days=1):
+                break             # this page is already older than the post
+        time.sleep(0.5)
+    return []
+
+
 def post_text(it, blogs):
     """The post's own text: from the blog's feed when it carries the whole post, else from the post's page."""
     best = []
@@ -788,6 +823,8 @@ def post_text(it, blogs):
                     best = paragraphs(e['html'])
         except Exception:
             pass
+        if not best:
+            best = older_feed_text(b['feed'], it)
     teaser = words(best) < 350 or bool(best and re.search(r'(\[…\]|\[\.\.\.\]|…|read more|continue reading)\W*$', best[-1], re.I))
     if teaser:
         try:

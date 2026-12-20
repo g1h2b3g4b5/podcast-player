@@ -133,7 +133,14 @@ def prep(D):
             ad = load(f'{D}/feed/arttext.json', {}) or {}
             ad = ad.get('data') if isinstance(ad.get('data'), dict) and 'texts' not in ad else ad
             mt = ((ad.get('texts') if isinstance(ad, dict) else None) or {}).get('b-' + iid[3:] if iid.startswith('bf-') else iid)
-            if isinstance(mt, dict) and mt.get('p'):
+            # Dec 20, 2026: or once when the blog's feed carried the whole post (feed/art "words"): lqart.py now
+            # looks for it in the feed's older pages, since these blogs turn away automated readers on their pages.
+            fa = load(f'{D}/feed/art.json', {}) or {}
+            fa = fa.get('data') if isinstance(fa.get('data'), dict) and 'items' not in fa else fa
+            bid = 'b-' + iid[3:] if iid.startswith('bf-') else iid
+            fw = next((x.get('words') for x in ((fa.get('items') if isinstance(fa, dict) else None) or [])
+                       if isinstance(x, dict) and x.get('id') == bid), 0)
+            if (isinstance(mt, dict) and mt.get('p')) or (isinstance(fw, int) and fw >= 120):
                 rv = json.load(open(p)) if os.path.exists(p) else {}
                 retry[iid] = (rv.get('version') if isinstance(rv, dict) else None) or 1
                 continue
