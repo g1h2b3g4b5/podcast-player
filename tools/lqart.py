@@ -32,6 +32,8 @@ MIN_WORDS = 120     # fewer words than this is only a teaser, not the post
 SHORT_WORDS = 40    # a post read from its own web page may be this short (Not the Bee briefs)
 MAX_WORDS = 9000    # longer posts are read up to here
 SUM_WORDS = 550     # one summary paragraph per this many words
+ART_MAX = 230 * 1024    # feed/art is one database document, and a document over 256 KiB is refused: stay under this
+DESC_SHORT = 100    # when feed/art is too big, older posts' descriptions are cut to this many characters
 DONE = {'done', 'listened', 'removed'}
 UA = {'User-Agent': 'Mozilla/5.0 (compatible; ListeningQueue/1.0; feed reader)', 'Accept': '*/*'}
 
@@ -651,6 +653,68 @@ def aid(link):
     return 'b-' + hashlib.sha1(link.strip().encode()).hexdigest()[:14]
 
 
+def fit_feed(out, keep, fin, limit=None):
+    """Dec 22, 2026: keeps the feed/art document under the database's size limit (the Dec 20 'ft' texts pushed it past
+    256 KiB and every save was refused). out is the list of posts, oldest first; keep is the ids that must stay (posts
+    he set aside or asked for, and backlog posts); fin is the ids he is done with. Trims the least useful things first,
+    only as far as needed: 1. descriptions of posts over a week old are shortened; 2. posts that already left the
+    listing window (older than DAYS) are dropped; 3. the kept feed text ('ft') is dropped; 4. more posts are dropped;
+    in 2 to 4 finished posts go first, then the oldest; 5. as a last resort the kept text of posts in keep is dropped.
+    Returns (posts, notes)."""
+    limit = limit or ART_MAX
+    size = lambda it: len(json.dumps(it)) + 2
+    out = [dict(it) for it in out]
+    total = sum(size(it) for it in out) + 60
+    if total <= limit:
+        return out, []
+    age = lambda it: (NOW - (pdate(it.get('pub')) or NOW)).days
+    order = sorted(range(len(out)), key=lambda k: (out[k]['id'] not in fin, out[k].get('pub') or ''))
+    free = [k for k in order if out[k]['id'] not in keep and not out[k].get('bk')]
+    gone, n = set(), {'desc': 0, 'ft': 0, 'posts': 0, 'kept ft': 0}
+
+    def change(k, new, what):
+        nonlocal total
+        total -= size(out[k]) - (size(new) if new else 0)
+        if new:
+            out[k] = new
+        else:
+            gone.add(k)
+        n[what] += 1
+
+    for k in sorted(range(len(out)), key=lambda k: out[k].get('pub') or ''):
+        if total <= limit:
+            break
+        d = out[k].get('desc') or ''
+        if age(out[k]) >= 7 and len(d) > DESC_SHORT + 1:
+            change(k, dict(out[k], desc=d[:DESC_SHORT].rstrip() + '…'), 'desc')
+    for k in free:
+        if total <= limit:
+            break
+        if age(out[k]) >= DAYS:
+            change(k, None, 'posts')
+    for k in free:
+        if total <= limit:
+            break
+        if k not in gone and out[k].get('ft'):
+            change(k, {a: b for a, b in out[k].items() if a != 'ft'}, 'ft')
+    for k in free:
+        if total <= limit:
+            break
+        if k not in gone:
+            change(k, None, 'posts')
+    for k in order:
+        if total <= limit:
+            break
+        if k not in gone and out[k].get('ft'):
+            change(k, {a: b for a, b in out[k].items() if a != 'ft'}, 'kept ft')
+    did = [f"{v} {w}" for w, v in (('descriptions shortened', n['desc']), ('older posts dropped', n['posts']),
+                                   ('kept texts dropped', n['ft'] + n['kept ft'])) if v]
+    notes = [f"feed/art trimmed to fit the database's size limit: {', '.join(did)}"]
+    if total > limit:
+        notes.append(f'feed/art is still too big ({total} bytes): the posts he set aside alone are over the limit')
+    return [it for k, it in enumerate(out) if k not in gone], notes
+
+
 def feeds(D):
     os.makedirs(f'{D}/out', exist_ok=True)
     cur = load(f'{D}/config/blogs.json', {}) or {}
@@ -769,6 +833,12 @@ def feeds(D):
     archive = {k: v for k, v in archive.items() if norm(k) in live}
     heard = {k: v for k, v in heard.items() if norm(k) in live}
     out = sorted(items.values(), key=lambda x: x.get('pub') or '')
+    keep = set(re.findall(r'\b[sf]-(b-[0-9a-f]{6,})', json.dumps(load(f'{D}/loop.json', {}) or {})))   # asked for from the player
+    for p in glob.glob(f'{D}/state/b-*.json'):
+        if ((load(p, {}) or {}).get('s')) == 'later':
+            keep.add(os.path.basename(p)[:-5])
+    out, trimmed = fit_feed(out, keep, fin)
+    notes += trimmed
     newb = {'list': blogs, 'resolved': resolved, 'errors': errors, 'problems': problems, 'archive': archive, 'heard': heard, 'backlogDone': finished}
     oldb = {k: cur.get(k) or ([] if k == 'list' else {}) for k in newb}
     for n in notes:
