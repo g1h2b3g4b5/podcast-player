@@ -933,6 +933,13 @@ def speak(D, repo=None):
     player then offered summaries it could not load). With REPO given, a summary whose document has sa but whose
     file REPO/a/<id>.mp3 is missing is recorded again, so a recording that never got published heals itself."""
     out = f'{D}/aout'
+    if not repo:
+        # Without the player's repository nothing recorded here could be published, so nothing is recorded and no
+        # sa is handed out. (The summaries task and the retired first publisher still call "speak DIR".)
+        for f in glob.glob(f'{D}/abatch_*.json'):
+            os.remove(f)
+        print('audio made: 0 | update batch files: none | recordings are made only by the audio publisher (speak DIR REPO)')
+        return
     voice = None
     done = 0
     healed = 0
@@ -945,7 +952,7 @@ def speak(D, repo=None):
         if not doc.get('p'):
             continue
         if doc.get('sa'):
-            if not repo or os.path.exists(f'{repo}/a/{iid}.mp3'):
+            if os.path.exists(f'{repo}/a/{iid}.mp3'):
                 continue
             healed += 1
         voice = voice or ensure_voice()
