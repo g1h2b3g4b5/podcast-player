@@ -25,6 +25,7 @@ ISO = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
 DAYS = 14           # posts newer than this are listed
 PER_BLOG = 10       # at most this many posts per blog
 KEEP_DAYS = 21      # a listed post stays this long even after it leaves the blog's feed
+DONE_HOURS = 24     # a post he finished or removed leaves feed/art this long after (the page's Undo still works until then)
 FT_DAYS = 4         # the feed's text of a post is kept this many days (feed/art item 'ft'), for posts that leave the feed's first page
 FT_WORDS = 3000     # at most this many words of it
 WPM = 165           # read-aloud speed, for the estimated length
@@ -757,10 +758,14 @@ def feeds(D):
     archive = {k: v for k, v in (cur.get('archive') or {}).items() if isinstance(v, dict)}
     heard = {k: list(v) for k, v in (cur.get('heard') or {}).items()}
     finished = dict(cur.get('backlogDone') or {})
-    fin = set()
+    fin, old_fin = set(), set()           # old_fin: finished or removed over DONE_HOURS ago
     for p in glob.glob(f'{D}/state/b-*.json'):
-        if ((load(p, {}) or {}).get('s')) in DONE | {'fin'}:
+        v = load(p, {}) or {}
+        if v.get('s') in DONE | {'fin'}:
             fin.add(os.path.basename(p)[:-5])
+            at = pdate(v.get('at'))
+            if at and (NOW - at).total_seconds() > DONE_HOURS * 3600:
+                old_fin.add(os.path.basename(p)[:-5])
     notes = []
     items, problems = {}, {}
     for b in blogs:
@@ -837,6 +842,9 @@ def feeds(D):
     for p in glob.glob(f'{D}/state/b-*.json'):
         if ((load(p, {}) or {}).get('s')) == 'later':
             keep.add(os.path.basename(p)[:-5])
+    # Dec 22, 2026 (Ryan: "Once I listen to the audio versions, they can be deleted"): finished and removed posts are not
+    # listed any more. Their state/<id> mark stays, so a post still in the blog's feed does not come back as new.
+    out = [it for it in out if it['id'] not in old_fin or it['id'] in keep]
     out, trimmed = fit_feed(out, keep, fin)
     notes += trimmed
     newb = {'list': blogs, 'resolved': resolved, 'errors': errors, 'problems': problems, 'archive': archive, 'heard': heard, 'backlogDone': finished}
