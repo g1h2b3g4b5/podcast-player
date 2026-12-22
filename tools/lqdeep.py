@@ -923,35 +923,31 @@ def with_intro(D, iid, paras, doc=None):
     return [f'{i} {paras[0]}'] + paras[1:] if i and paras else paras
 
 
-def speak(D):
-    """Turns summaries into real audio (DIR/aout/<id>.mp3, published in the player's repo under a/).
-    New summaries: adds sa/ss/sd to the docs in DIR/batch_*.json. Older summaries in DIR/deep without audio:
-    writes update batches DIR/abatch_*.json (pinned to the versions downloaded)."""
+def speak(D, repo=None):
+    """Turns saved summaries into real audio (DIR/aout/<id>.mp3, published in the player's repo under a/).
+    Only the audio publisher runs this. For every summary in DIR/deep that has no recording it makes one and
+    writes update batches DIR/abatch_*.json (pinned to the versions downloaded) that add sa/ss/sd.
+
+    Dec 22, 2026: 'sa' means "this recording is published". The queue page and the player both rely on that, so
+    the summaries run no longer records anything or writes sa (it used to, hours before the file existed, and the
+    player then offered summaries it could not load). With REPO given, a summary whose document has sa but whose
+    file REPO/a/<id>.mp3 is missing is recorded again, so a recording that never got published heals itself."""
     out = f'{D}/aout'
     voice = None
     done = 0
-    for bf in sorted(glob.glob(f'{D}/batch_*.json')):
-        writes = json.load(open(bf))
-        for w in writes:
-            p = (w.get('data') or {}).get('p')
-            if not p:
-                continue
-            voice = voice or ensure_voice()
-            paras = [x for _, x in p]
-            if not w['data'].get('full'):   # full read-alouds of blog posts get no intro
-                paras = with_intro(D, w['doc_id'], paras, w['data'])
-            ss, sd, h = say_one(voice, w['doc_id'], paras, out)
-            w['data'].update({'sa': f"a/{w['doc_id']}.mp3?v={h}{AUDIO_TAG}", 'ss': ss, 'sd': sd})
-            done += 1
-        json.dump(writes, open(bf, 'w'))
+    healed = 0
     ups = []
     for path in sorted(glob.glob(f'{D}/deep/*.json')):
         raw = json.load(open(path))
         doc = raw.get('data', raw) if isinstance(raw, dict) else {}
         ver = (raw.get('version') if isinstance(raw, dict) else None) or 1   # deep docs are written once, so version 1 unless audio was added
         iid = os.path.basename(path)[:-5]
-        if not doc.get('p') or doc.get('sa'):
+        if not doc.get('p'):
             continue
+        if doc.get('sa'):
+            if not repo or os.path.exists(f'{repo}/a/{iid}.mp3'):
+                continue
+            healed += 1
         voice = voice or ensure_voice()
         paras = [x for _, x in doc['p']]
         if not doc.get('full'):
@@ -960,12 +956,30 @@ def speak(D):
         ups.append({'op': 'update', 'collection': 'deep', 'doc_id': iid, 'if_version': ver,
                     'data': {'sa': f'a/{iid}.mp3?v={h}{AUDIO_TAG}', 'ss': ss, 'sd': sd}})
         done += 1
+    for f in glob.glob(f'{D}/abatch_*.json'):
+        os.remove(f)
     files = []
     for b in range(0, len(ups), 40):
         f = f'{D}/abatch_{b // 40}.json'
         json.dump(ups[b:b + 40], open(f, 'w'))
         files.append(f)
-    print(f'audio made: {done} | update batch files: {files or "none"} | audio folder: {out}')
+    print(f'audio made: {done} (of them {healed} had an address but no published file) | update batch files: {files or "none"} | audio folder: {out}')
+
+
+def audit(D, repo):
+    """After a publish: every summary that claims a recording (sa, in the database copy DIR/deep or in this run's
+    DIR/abatch_*.json) must have its file in REPO/a/. Prints AUDIT OK, or AUDIT MISSING with the ids."""
+    ids = set()
+    for path in glob.glob(f'{D}/deep/*.json'):
+        raw = json.load(open(path))
+        doc = raw.get('data', raw) if isinstance(raw, dict) else {}
+        if doc.get('p') and doc.get('sa'):
+            ids.add(os.path.basename(path)[:-5])
+    for bf in glob.glob(f'{D}/abatch_*.json'):
+        ids |= {w['doc_id'] for w in json.load(open(bf)) if (w.get('data') or {}).get('sa')}
+    missing = sorted(i for i in ids if not os.path.exists(f'{repo}/a/{i}.mp3'))
+    print(f'AUDIT OK: {len(ids)} summaries with a recording, every file is in a/' if not missing
+          else f'AUDIT MISSING: {len(missing)} of {len(ids)} have no file in a/: {" ".join(missing[:40])}')
 
 
 def publish(D, repo):
@@ -1035,4 +1049,5 @@ if __name__ == '__main__':
     cmd, D = sys.argv[1], sys.argv[2].rstrip('/')
     {'prep': lambda: prep(D), 'audio': lambda: audio(D), 'yt': lambda: yt(D, sys.argv[3]),
      'chunks': lambda: chunks(D), 'finalize': lambda: finalize(D), 'segcheck': lambda: segcheck(D, sys.argv[3]),
-     'speak': lambda: speak(D), 'publish': lambda: publish(D, sys.argv[3])}[cmd]()
+     'speak': lambda: speak(D, sys.argv[3] if len(sys.argv) > 3 else None),
+     'publish': lambda: publish(D, sys.argv[3]), 'audit': lambda: audit(D, sys.argv[3])}[cmd]()

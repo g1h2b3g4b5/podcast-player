@@ -606,8 +606,10 @@ au.onerror = () => {
   if (chiming) { if (chimeJob) chimeJob.go(); return; }
   if (!Q[i] || !au.getAttribute('src')) return;
   if (inSA) { saDrop(Q[i]); const go = wantPlay; au.removeAttribute('src'); load(i, go); return; }
-  // A segment's summary would not load (its recording is published within the hour): carry on with the original.
-  if (segS()) { saFail.add(Q[i].id); const go = wantPlay, k = segK; au.removeAttribute('src'); load(i, go, (Q[i].sg[k] || [0])[0]); $('st').textContent = 'The summary recording is not ready yet. Playing the original.'; return; }
+  // A segment's summary would not load (its recording is not published yet). Dec 22, 2026 (Ryan: it "reverts to the
+  // non-sectioned original"): keep the sections and play this one as the original; every section of this episode
+  // counts as original until he taps a summary button again, which tries the recording once more (see segMode).
+  if (segS()) { saFail.add(Q[i].id); const go = wantPlay; au.removeAttribute('src'); segStart(go); $('st').textContent = 'This episode\u2019s summary recording is not published yet, so the original is playing. Tap the summary button to try again.'; return; }
   if (wantPlay && nearEnd()) { advance(); return; }
   if (LOC[Q[i].id] && au.getAttribute('src') === LOC[Q[i].id]) { dropLoc(Q[i].id); recover(); return; }   // the saved copy is bad: stream it
   if (tries < 3) { tries++; $('st').classList.remove('err'); $('st').textContent = 'Reconnecting…'; clearTimeout(retryTimer); retryTimer = setTimeout(recover, 1500 * tries); return; }
@@ -1469,11 +1471,11 @@ function dlShow(){
 // summary recording begins. Each segment plays either as the original or as its summary; the big button switches the
 // one playing, and the list below sets any of them ahead of time. Choices and places are remembered per episode on
 // this phone.
-function isSeg(q){ return !!(q && q.a && q.sa && Array.isArray(q.sg) && q.sg.length && Array.isArray(q.ss) && q.ss.length && !saFail.has(q.id) && q.sg.every(g => Array.isArray(g) && g[1] > g[0] && g[2] >= 0 && g[2] < q.ss.length)); }
+function isSeg(q){ return !!(q && q.a && q.sa && Array.isArray(q.sg) && q.sg.length && Array.isArray(q.ss) && q.ss.length && q.sg.every(g => Array.isArray(g) && g[1] > g[0] && g[2] >= 0 && g[2] < q.ss.length)); }
 function segS(){ return inSeg && segV === 's'; }
 function curRate(){ return (inSA || segS()) ? vrate : isBook(Q[i]) ? brate : rate; }
 function segSt(q){ const st = SG[q.id] = SG[q.id] || {}; st.m = st.m || {}; st.o = st.o || {}; st.s = st.s || {}; st.b = st.b || {}; return st; }
-function segMode(q, k){ const st = SG[q.id]; return (st && st.m && st.m[k]) || ((q.gf && k === 0) ? 'o' : q.gd === 's' ? 's' : 'o'); }
+function segMode(q, k){ if (saFail.has(q.id)) return 'o'; const st = SG[q.id]; return (st && st.m && st.m[k]) || ((q.gf && k === 0) ? 'o' : q.gd === 's' ? 's' : 'o'); }
 function saveSeg(){ const ks = Object.keys(SG); if (ks.length > 120) ks.slice(0, ks.length - 120).forEach(x => delete SG[x]); ls.set('pp-seg', SG); }
 // Where segment k's summary starts and stops inside the summary recording (it stops just short of the next one).
 function segSum(q, k){ const a = q.ss[q.sg[k][2]] || 0, nx = k < q.sg.length - 1 ? q.ss[q.sg[k + 1][2]] : null; return [a, nx == null ? Infinity : Math.max(a + 0.5, nx - 0.55)]; }
@@ -1577,10 +1579,11 @@ function segTick(){
 }
 function segToggle(k){
   const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q);
-  st.m[k] = segMode(q, k) === 'o' ? 's' : 'o'; saveSeg();
+  if (saFail.has(q.id)) { saFail.delete(q.id); st.m[k] = 's'; } else st.m[k] = segMode(q, k) === 'o' ? 's' : 'o';
+  saveSeg();
   if (k === segK) segStart(wantPlay || !au.paused); else segUI();
 }
-function segAll(v){ const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q), was = segMode(q, segK); q.sg.forEach((g, k) => { st.m[k] = v; }); saveSeg(); if (was !== v) segStart(wantPlay || !au.paused); else segUI(); }
+function segAll(v){ const q = Q[i]; if (!inSeg || !q) return; const st = segSt(q), was = segMode(q, segK); if (v === 's') saFail.delete(q.id); q.sg.forEach((g, k) => { st.m[k] = v; }); saveSeg(); if (was !== v) segStart(wantPlay || !au.paused); else segUI(); }
 function segGo(k){ const q = Q[i]; if (!inSeg || !q || k < 0 || k >= q.sg.length) return; segK = k; segStart(true); window.scrollTo(0, 0); }
 // ⏮/⏭ segment: back goes to the start of the segment before (Ryan, Dec 14 2026: it used to restart this one unless you
 // were in its first 4 seconds). On the first segment it restarts it. −30s and the list below still rewind or restart.
@@ -1597,7 +1600,7 @@ function segUI(){
   [...pips.children].forEach((el, k) => { el.className = k < segK ? 'd' : k === segK ? 'c' : ''; });
   $('segn').textContent = 'Section ' + (segK + 1) + ' of ' + n; $('segm').textContent = segV === 's' ? '🔊 Summary' : 'Original';
   $('segtt').textContent = g[3] || 'Section ' + (segK + 1);
-  $('sgt').textContent = segV === 's' ? '▶ Play this section in full' : '🔊 Summary of this section instead';
+  $('sgt').textContent = segV === 's' ? '▶ Play this section in full' : saFail.has(q.id) ? '🔊 Summary not published yet · tap to try again' : '🔊 Summary of this section instead';
   const span = segSpan(); $('seek').min = 0; $('seek').max = Math.max(1, Math.floor(span)); $('len').textContent = f(span);
   $('back').textContent = segV === 's' ? '−10s' : '−30s'; $('fwd').textContent = segV === 's' ? '+10s' : '+30s';
   $('b150').textContent = '⏮ section'; $('f150').textContent = 'section ⏭';
