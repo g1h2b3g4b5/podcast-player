@@ -159,6 +159,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <button id="sr" class="sr" hidden>📝 Summarize instead · next episode</button>
   <button id="fr" class="sr" hidden>📖 Read in full instead · next</button>
   <button id="ps" class="sr" hidden>📝 Play the summary instead</button>
+  <button id="slp" class="sr" type="button" aria-live="off">🌙 Sleep timer: off</button>
   <div id="cp" class="hint" hidden></div>
   <div id="dl" class="hint" hidden></div>
   <div class="hint"><label><input type="checkbox" id="fsp"> Faster sound on the phone speaker (turn off if sound stops when the screen is off)</label></div>
@@ -583,7 +584,7 @@ function advance(){
     chimeThen(Q[k], () => { load(k, true); au.play().catch(() => { $('st').textContent = 'Tap ▶ to start the next episode.'; }); });
   } else if (!nextSection()) { wantPlay = false; $('st').textContent = doneMsg(); }
 }
-au.onended = () => { if (chiming) { if (chimeJob) chimeJob.go(); return; } return (inSeg && segV === 's') ? segDone() : advance(); };
+au.onended = () => { if (chiming) { if (chimeJob) chimeJob.go(); return; } if (inSeg && segV === 's') return segDone(); const r = advance(); if (slpMode === 'end') sleepFire(); return r; };
 // Safety net: still "playing" but stuck in the last stretch for 8+ seconds means the stream ended without saying so.
 setInterval(() => {
   // Dec 18, 2026: the next item was told to start but did not (the phone refused it once): ask again while the gap is held open.
@@ -616,7 +617,27 @@ au.onerror = () => {
   $('st').classList.add('err'); $('st').textContent = 'This episode would not load. Tap ▶ to try again, or ⏭ to skip it.';
 };
 au.onloadedmetadata = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); if (startAt && (inSeg || startAt < (au.duration || 0) - 5)) au.currentTime = startAt; startAt = 0; if (inSeg) { segUI(); return; } $('seek').max = Math.floor(au.duration || 0); $('len').textContent = f(au.duration); };
+// Sleep timer (Ryan, Dec 23, 2026: "Add a sleep timer to the player"). Each tap picks the next choice; at the time, or when the
+// episode playing ends, playback pauses (the next episode is lined up but not started). Checked as the audio plays too, since a
+// phone with its screen off slows page timers.
+const SLP = [0, 15, 30, 45, 60, 90, 'end']; let slpMode = 0, slpAt = 0, slpTick = null;
+function sleepShow(){
+  const b = $('slp'); if (!b) return; const left = slpAt ? Math.max(0, slpAt - Date.now()) : 0, m = Math.floor(left / 60000), sec = Math.floor(left % 60000 / 1000);
+  b.textContent = slpMode === 'end' ? '🌙 Sleep timer: stops when this episode ends' : slpMode ? '🌙 Sleep timer: stops in ' + m + ':' + String(sec).padStart(2, '0') : '🌙 Sleep timer: off';
+  b.setAttribute('aria-pressed', String(!!slpMode));
+}
+function sleepSet(mode){ slpMode = mode; slpAt = typeof mode === 'number' && mode ? Date.now() + mode * 60000 : 0; clearInterval(slpTick); slpTick = slpAt ? setInterval(sleepCheck, 1000) : null; sleepShow(); }
+function sleepCheck(){ if (!slpAt) return; if (Date.now() >= slpAt) sleepFire(); else sleepShow(); }
+function sleepPause(){
+  wantPlay = false;
+  if (fxWait) { $('play').textContent = '▶'; return; }
+  if (inSum) { if (speaking) pauseSum(); return; }
+  if (!au.paused) { showPlaying(false); au.pause(); }
+}
+function sleepFire(){ sleepSet(0); sleepPause(); [300, 1200, 3000].forEach(ms => setTimeout(() => { if (!slpMode) sleepPause(); }, ms)); $('slp').textContent = '🌙 Sleep timer: stopped playback. Tap to set again'; }
+$('slp').onclick = () => sleepSet(SLP[(SLP.indexOf(slpMode) + 1) % SLP.length]);
 au.ontimeupdate = () => {
+  sleepCheck();
   if (chiming) return;
   try { if (Date.now() - lfAt > 15000) leftShow(); } catch (e) {}
   if (!au.paused && !au.seeking) { const ct = au.currentTime; if (lastTU >= 0 && ct > lastTU && ct - lastTU < 2) heardSec += ct - lastTU; lastTU = ct; }
