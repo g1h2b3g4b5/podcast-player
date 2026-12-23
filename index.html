@@ -164,6 +164,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <div id="dl" class="hint" hidden></div>
   <div class="hint"><label><input type="checkbox" id="fsp"> Faster sound on the phone speaker (turn off if sound stops when the screen is off)</label></div>
   <div class="hint"><label><input type="checkbox" id="rsm"> Start again by itself when another sound on the phone pauses it (after about 5 seconds)</label></div>
+  <div class="hint"><button id="bbr" type="button" style="min-height:44px;padding:0 14px;font-size:14px;background:none;color:var(--mu);box-shadow:inset 0 0 0 1px var(--mu);border-radius:10px">⚑ Something went wrong · send a report</button></div>
   <div class="segl" id="segl" hidden></div>
   <div class="hint" id="hint">Scroll down for the episode list; use ↑ ↓ there to change the order. Below it is the rest of your Playlist, where you can switch sections. Tap ▶ Play all in your queue to load a fresh list.</div>
 </div>
@@ -184,6 +185,18 @@ const isBook = q => !!(q && q.id && String(q.id).startsWith('lv-'));
 const isLoopQ = q => !!(q && q.id && String(q.id).startsWith('fx-'));
 const ls = { get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+// ---- Black box (Dec 23, 2026, Ryan: tired of fixing the same things over and over). The last 400 things that happened
+// (play, pause, an item ending, moving on, an error, a reconnect, the screen going off, a skipped ad, a failed save or
+// send) are kept on this phone with their times. "Something went wrong" under the controls sends them through the same
+// form the finished episodes go through (rows that start "dx-"), so a fix can start from what happened, not from a guess.
+const BB = ls.get('pp-bb', []); let bbT = null;
+function bb(ev, d){ try { BB.push([Date.now(), ev, d == null ? '' : String(d).slice(0, 140)]); if (BB.length > 400) BB.splice(0, BB.length - 400); clearTimeout(bbT); bbT = setTimeout(() => ls.set('pp-bb', BB), 1500); } catch (e) {} }
+addEventListener('error', e => bb('jserr', (e.message || '') + ' @' + (e.lineno || 0)));
+addEventListener('unhandledrejection', e => bb('reject', (e.reason && (e.reason.message || e.reason)) || ''));
+addEventListener('pagehide', () => ls.set('pp-bb', BB));
+document.addEventListener('visibilitychange', () => { bb(document.hidden ? 'screen-off-or-away' : 'screen-on'); if (document.hidden) ls.set('pp-bb', BB); });
+addEventListener('offline', () => bb('offline')); addEventListener('online', () => bb('online'));
+bb('opened', 'v64');
 
 // ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
 // The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
@@ -403,7 +416,7 @@ function savePos(){
 // reads the form's sheet and removes those episodes itself. Unsent ids wait in an outbox and retry.
 const loop = () => ls.get('pp-loop', null);
 function outboxAdd(id){ const ob = ls.get('pp-outbox', []); if (!ob.includes(id)) ob.push(id); ls.set('pp-outbox', ob.slice(-200)); flush(); }
-let flushing = false;
+let flushing = false, flushT = null;
 async function flush(){
   const cfg = loop(); if (!cfg || flushing || !navigator.onLine) return;
   flushing = true;
@@ -415,9 +428,14 @@ async function flush(){
       await fetch('https://docs.google.com/forms/d/e/' + cfg.f + '/formResponse', { method: 'POST', mode: 'no-cors', body, keepalive: true });
       ob = ob.slice(1); ls.set('pp-outbox', ob);
     }
-  } catch (e) {} finally { flushing = false; mark(); }
+  } catch (e) {
+    // Dec 23, 2026: a send that failed used to wait for the next finished episode (or the next time the player was
+    // opened), so the last one heard could stay in Playlist for hours. Now it is tried again every 30 seconds.
+    bb('send-failed', (e && e.message) || ''); clearTimeout(flushT); flushT = setTimeout(flush, 30000);
+  } finally { flushing = false; mark(); }
 }
 addEventListener('online', flush);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); });
 function heard(){ const q = Q[i]; if (isLoopQ(q)) return; if (q && q.id && (inSA || inSum) && sumMode[q.id] !== 'ep') { sumMode[q.id] = 'sd'; ls.set('pp-sum', sumMode); delete P['S:' + q.id]; ls.set('pp-posmap', P); } if (!q || !q.id || H.has(q.id)) return; delete P[q.id]; ls.set('pp-posmap', P); H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); mark(); fxPrune(); }
 function mark(){
   $('rt').textContent = (inSum || inSA || segS()) ? 'voice ' + vrate.toFixed(1) + '×' : (isBook(Q[i]) ? brate : rate) + '×';
@@ -657,7 +675,7 @@ flush();
 if ('mediaSession' in navigator) { try { const m = navigator.mediaSession;
   m.setActionHandler('play', () => inSum ? resumeSum() : playNow()); m.setActionHandler('pause', () => { if (inSum) { pauseSum(); return; } wantPlay = false; showPlaying(false); au.pause(); });
   m.setActionHandler('nexttrack', () => $('next').onclick()); m.setActionHandler('previoustrack', () => $('prev').onclick());
-  m.setActionHandler('seekforward', () => inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30)); m.setActionHandler('seekbackward', () => inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30));
+  m.setActionHandler('seekforward', () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(30)); m.setActionHandler('seekbackward', () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-30));   // Dec 23, 2026: in a sectioned episode the lock screen's skips now do what the buttons here do (they could land inside a skipped ad break)
   try { m.setActionHandler('seekto', d => { if (d && d.seekTime != null) { if (inSum || inSA || segS()) au.currentTime = d.seekTime; else seekTo(d.seekTime); } }); } catch (e) {} } catch (e) {} }
 function syncSession(){ if (!('mediaSession' in navigator)) return; try {
   navigator.mediaSession.playbackState = au.paused ? 'paused' : 'playing';
@@ -1289,7 +1307,7 @@ function fxEnsure(q){
   const id = q.id; if (FX[id]) { fxApply(q, FX[id]); return Promise.resolve(FX[id]); }
   if (!fxJob[id]) fxJob[id] = fxGet(q).catch(() => ({ off: 1, blind: 1 })).then(x => {
     if (x.blind) x.at = Date.now();
-    FX[id] = x; delete fxJob[id]; delete fxPct[id];
+    FX[id] = x; delete fxJob[id]; delete fxPct[id]; bb('lineup', id + (x.url ? ' fitted' + (x.skip ? ' skips' + x.skip.length : '') + (x.ce ? ' cuts' : '') : x.blind ? ' NOT-FITTED' : ' as-measured'));
     fxApply(q, x); if ((x.url || x.blind) && Q[i] === q && inSeg) segUI();
     return x;
   });
@@ -1387,7 +1405,7 @@ async function keepAhead(){
       const id = ids.find(x => !LOC[x] && !(kpBad.has(x) && Date.now() - kpBad.get(x) < 600000));
       if (!id || !navigator.onLine) break;
       const q = Q.find(x => x.id === id);
-      try { setLoc(id, await keepFetch(q)); kpBad.delete(id); if (q === Q[i]) toLocal(); } catch (e) { if (!(e && e.same)) kpBad.set(id, Date.now()); }   // same: it was only checked for fxGet; save it now
+      try { setLoc(id, await keepFetch(q)); kpBad.delete(id); if (q === Q[i]) toLocal(); } catch (e) { if (!(e && e.same)) { kpBad.set(id, Date.now()); bb('save-failed', id + ' ' + ((e && e.message) || '')); } }   // same: it was only checked for fxGet; save it now
       mark();
     }
   } finally { keeping = false; dlShow(); }
@@ -1575,7 +1593,7 @@ function segTick(){
     // Inside something the host put into this copy in the middle of the segment: on to where the show carries on.
     let gi = t >= g[0] - 0.2 && t < pl[0][0] - 0.05 ? 0 : -1;
     for (let n = 1; gi < 0 && n < pl.length; n++) if (t >= pl[n - 1][1] - 0.15 && t < pl[n][0] - 0.05) gi = n;
-    if (gi >= 0) { au.currentTime = pl[gi][0]; lastGood = pl[gi][0]; st.o[segK] = pl[gi][0]; return; }
+    if (gi >= 0) { bb('ad-skipped', 'sec' + (segK + 1) + ' ' + Math.round(t) + '>' + Math.round(pl[gi][0])); au.currentTime = pl[gi][0]; lastGood = pl[gi][0]; st.o[segK] = pl[gi][0]; return; }
     const cur = pl.find(r => t < r[1] - 0.15); segSoon(cur ? cur[1] - 0.15 - t : 0);
     if (t >= end - 0.15) {   // the segment's own content is over: its ads, when their start is known, are jumped
       delete st.o[segK];
@@ -1904,6 +1922,29 @@ function leftShow(){
   if (el.value !== lfKind && document.activeElement !== el) el.value = lfKind;
 }
 $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); $('lf').blur(); leftShow(); };
+// ---- Black box, part 2: what gets written down, and the report button.
+{ const now = () => { const q = Q[i]; return (q ? String(q.id).slice(0, 28) : 'no-item') + ' at' + Math.round(au.currentTime || 0) + (inSeg ? ' sec' + (segK + 1) + segV : inSA ? ' recording' : inSum ? ' voice' : '') + (wantPlay ? ' wanted' : '') + (bridge ? ' bridge' : '') + (chiming ? ' chime' : '') + (document.hidden ? ' hidden' : ''); };
+  const tap = (name, f, d) => function(){ try { const v = d ? d.apply(null, arguments) : now(); if (v != null) bb(name, v); } catch (e) {} return f.apply(this, arguments); };
+  advance = tap('advance', advance, () => now() + ' played' + Math.round(heardSec));
+  load = tap('load', load, (k, go, t) => '#' + (k + 1) + ' ' + String((Q[k] || {}).id || '').slice(0, 28) + (go ? ' go' : '') + (t ? ' at' + Math.round(t) : ''));
+  heard = tap('finished', heard, () => { const q = Q[i]; return q && q.id && !H.has(q.id) ? now() : null; }); nextSection = tap('next-section', nextSection, () => (PL && PL.cur) || '');
+  stalled = tap('stalled', stalled); recover = tap('reconnect', recover); noAudio = tap('no-audio', noAudio);
+  sleepFire = tap('sleep-timer', sleepFire); segStart = tap('section', segStart); swapEl = tap('output-swap', swapEl); playNow = tap('play-asked', playNow);
+  for (const k of ['onplay', 'onpause', 'onended', 'onerror']) { const f = au[k]; au[k] = function(){ try { bb(k.slice(2), now() + (k === 'onerror' && au.error ? ' code' + au.error.code : '')); } catch (e) {} return f && f.apply(this, arguments); }; }
+  for (const id of ['play', 'next', 'prev', 'back', 'fwd', 'b150', 'f150', 'fn']) { const el = $(id), f = el && el.onclick; if (f) el.onclick = function(e){ try { bb('tap-' + id, now()); } catch (x) {} return f.call(this, e); }; }
+  const z = n => String(n).padStart(2, '0');
+  $('bbr').onclick = () => {
+    const b = $('bbr'), cfg = loop();
+    if (!cfg) { b.textContent = 'Open the player from your queue once (▶ Play all); then a report can be sent.'; return; }
+    bb('REPORT', now()); ls.set('pp-bb', BB);
+    const head = 'v64 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
+    const N = 1500, MAX = 8, body = BB.map(e => { const d = new Date(e[0]); return z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + e[1] + (e[2] ? ' ' + e[2] : ''); }).join('\n');
+    const txt = head + '\n' + body.slice(-(N * MAX - head.length - 1)), parts = Math.ceil(txt.length / N), stamp = Date.now().toString(36);
+    for (let n = 0; n < parts; n++) outboxAdd('dx-' + stamp + '-' + (n + 1) + 'of' + parts + ' ' + txt.slice(n * N, (n + 1) * N));
+    b.textContent = navigator.onLine ? '✓ Report sent. Tell Claude: “read my player report”.' : '✓ Report saved; it goes out when there is signal. Then tell Claude: “read my player report”.';
+    setTimeout(() => { b.textContent = '⚑ Something went wrong · send a report'; }, 15000);
+  };
+}
 renderList(); renderPL(); hydrateAll();
 if (Q.length) load(i, false, startAt);
 else $('s').textContent = 'Open your Listening Queue and tap ▶ Play all to load your podcasts here.';
