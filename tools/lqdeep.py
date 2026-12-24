@@ -997,6 +997,10 @@ def publish(D, repo):
     keep = {os.path.basename(p)[:-5] for p in glob.glob(f'{D}/deep/*.json')}
     for bf in glob.glob(f'{D}/batch_*.json'):
         keep |= {w['doc_id'] for w in json.load(open(bf))}
+    # Ids another publisher run put on GitHub while this one was working (see push): its files are newer than this
+    # run's copy of the database, so they are neither removed nor rewritten here.
+    theirs = set(load(f'{D}/theirs.json', []) or [])
+    keep |= theirs
     n = 0
     for p in glob.glob(f'{D}/aout/*.mp3'):
         shutil.copy(p, dst); n += 1
@@ -1028,7 +1032,7 @@ def publish(D, repo):
                     out['ce'] = doc['ce']
         elif doc.get('err') and not doc.get('p') and at and (NOW - at).days < 3:
             out = {'err': str(doc['err'])[:200]}
-        if out is not None:
+        if out is not None and iid not in theirs:
             jp = f'{dst}/{iid}.json'
             # Episodes measured before Dec 17 2026 have no whole-episode map in the queue; for those still playing
             # that day it was added to their a/<id>.json by hand, from the very copy that was measured (same size, same
@@ -1047,9 +1051,76 @@ def publish(D, repo):
             if not os.path.exists(jp) or open(jp).read() != new:
                 open(jp, 'w').write(new); js += 1
     for p in glob.glob(f'{dst}/*.json'):
-        if os.path.basename(p)[:-5] not in docs:
+        if os.path.basename(p)[:-5] not in docs and os.path.basename(p)[:-5] not in theirs:
             os.remove(p); gone += 1
     print(f'copied {n}, wrote {js} summary files, removed {gone} old')
+
+
+def _git(repo, *args, check=True):
+    r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f'git {" ".join(args)}: {(r.stderr or r.stdout).strip()[-300:]}')
+    return r
+
+
+def push(D, repo):
+    """Commits REPO/a and pushes it to main. Prints one line: PUSHED <commit>, NOTHING TO PUSH, or PUSH FAILED: <why>.
+
+    Dec 24, 2026: several things start the publisher (the summaries run, the tweets run, the Old Mac, the queue
+    page, the backup schedule), so two runs often record the same new summaries at once. Both then add
+    a/<id>.mp3 under the same name, the second push is refused, and a rebase cannot merge two recordings. So when
+    main has moved, this run steps aside for whatever the other run already published: it takes main as it is,
+    drops its own recording (and its sa update in DIR/abatch_*.json) for every id the other run published, lays
+    the recordings only it has on top, and pushes again. The other run writes sa for the ones it published; if it
+    never does, the next run sees a summary without sa and records it again."""
+    try:
+        own = _git(repo, 'rev-parse', 'HEAD').stdout.strip()
+        theirs = set(load(f'{D}/theirs.json', []) or [])
+        why, dropped = '', 0
+        for attempt in range(6):
+            _git(repo, 'add', '-A', 'a')
+            if _git(repo, 'diff', '--cached', '--quiet', check=False).returncode:
+                _git(repo, 'commit', '-q', '-m', 'Summary audio')
+            _git(repo, 'fetch', '-q', 'origin', 'main', check=False)
+            if _git(repo, 'rev-list', '--count', 'origin/main..HEAD').stdout.strip() == '0':
+                left = sorted(glob.glob(f'{D}/abatch_*.json'))
+                print(f'NOTHING TO PUSH: main already has everything | update batch files left: {left or "none"}')
+                return
+            r = _git(repo, 'push', '-q', 'origin', 'HEAD:main', check=False)
+            if not r.returncode:
+                left = sorted(glob.glob(f'{D}/abatch_*.json'))
+                print(f'PUSHED {_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()} | dropped {dropped} of its own recordings that '
+                      f'another run had already published | update batch files left: {left or "none"}')
+                return
+            why = (r.stderr or r.stdout).strip()[-300:]
+            f = _git(repo, 'fetch', '-q', 'origin', 'main', check=False)
+            if f.returncode or not _git(repo, 'rev-list', '--count', 'HEAD..origin/main').stdout.strip().strip('0'):
+                time.sleep(15 * (attempt + 1))   # main did not move: the network or GitHub, so wait and try again
+                continue
+            # main moved. Only ever discard this run's own "a/" commits.
+            other = [x for x in _git(repo, 'diff', '--name-only', 'origin/main...HEAD').stdout.split() if not x.startswith('a/')]
+            if other:
+                raise RuntimeError(f'the local branch changes files outside a/ ({other[:3]}), so it was left alone')
+            base = _git(repo, 'merge-base', 'HEAD', 'origin/main').stdout.strip()
+            moved = {os.path.basename(x).rsplit('.', 1)[0] for x in _git(repo, 'diff', '--name-only', base, 'origin/main', '--', 'a').stdout.split()}
+            mine = {os.path.basename(x)[:-4] for x in glob.glob(f'{D}/aout/*.mp3')}
+            lost = {i for i in mine if _git(repo, 'diff', '--quiet', base, 'origin/main', '--', f'a/{i}.mp3', check=False).returncode}
+            dropped += len(lost)
+            for i in lost:
+                os.remove(f'{D}/aout/{i}.mp3')
+            for bf in glob.glob(f'{D}/abatch_*.json'):
+                ws = [w for w in json.load(open(bf)) if w.get('doc_id') not in lost]
+                if ws:
+                    json.dump(ws, open(bf, 'w'))
+                else:
+                    os.remove(bf)
+            theirs |= lost | (moved - mine)
+            json.dump(sorted(theirs), open(f'{D}/theirs.json', 'w'))
+            _git(repo, 'reset', '-q', '--hard', 'origin/main')
+            publish(D, repo)
+        print(f'PUSH FAILED: {why or "main kept moving"} (this run started from {own[:7]})')
+    except Exception as e:
+        print(f'PUSH FAILED: {str(e)[:400]}')
 
 
 if __name__ == '__main__':
@@ -1057,4 +1128,4 @@ if __name__ == '__main__':
     {'prep': lambda: prep(D), 'audio': lambda: audio(D), 'yt': lambda: yt(D, sys.argv[3]),
      'chunks': lambda: chunks(D), 'finalize': lambda: finalize(D), 'segcheck': lambda: segcheck(D, sys.argv[3]),
      'speak': lambda: speak(D, sys.argv[3] if len(sys.argv) > 3 else None),
-     'publish': lambda: publish(D, sys.argv[3]), 'audit': lambda: audit(D, sys.argv[3])}[cmd]()
+     'publish': lambda: publish(D, sys.argv[3]), 'push': lambda: push(D, sys.argv[3]), 'audit': lambda: audit(D, sys.argv[3])}[cmd]()
