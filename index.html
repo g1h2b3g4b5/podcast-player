@@ -425,7 +425,9 @@ async function flush(){
     while (ob.length) {
       const id = ob[0];
       const body = new URLSearchParams(); body.set('entry.' + cfg.e, id);
-      await fetch('https://docs.google.com/forms/d/e/' + cfg.f + '/formResponse', { method: 'POST', mode: 'no-cors', body, keepalive: true });
+      // On the private copy (trial/), finished marks go to that site's own database, never to the form.
+      if (window.PP_HEARD_URL) { const r = await fetch(window.PP_HEARD_URL, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }), keepalive: true }); if (!r.ok) { if (window.ltStatus && r.type === 'opaqueredirect') window.ltStatus('signin'); throw new Error('http ' + r.status); } if (window.ltHeardSent) window.ltHeardSent(); }
+      else await fetch('https://docs.google.com/forms/d/e/' + cfg.f + '/formResponse', { method: 'POST', mode: 'no-cors', body, keepalive: true });
       ob = ob.slice(1); ls.set('pp-outbox', ob);
     }
   } catch (e) {

@@ -1,2 +1,6 @@
 tools/__pycache__/
 *.pyc
+
+trial/.wrangler/
+trial/node_modules/
+listening-trial-copy.json

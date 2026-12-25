@@ -1,0 +1,18 @@
+// Runs after the queue page's own script (and shares its variables): the bar below drives the tabs, Play goes to the player.
+(() => {
+  const st = document.createElement('style');
+  st.textContent = '.top .tabs,#refreshBtn,#funroot,#funSrcRoot,#funPodRoot,details.note{display:none!important}';
+  document.head.appendChild(st);
+  const top = parent !== window ? parent : null;
+  const report = () => { try { top && top.ltQueue && top.ltQueue({ view, sort: document.getElementById('b-review').textContent.trim(), list: document.getElementById('b-next').textContent.trim() }); } catch (e) {} };
+  new MutationObserver(report).observe(document.querySelector('.top'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-pressed'] });
+  window.ltShow = v => { if (v !== view) { userPicked = true; showView(v); window.scrollTo(0, 0); render(); } report(); };
+  // The player just finished something: read its marks now instead of at the next minute.
+  window.ltHeard = () => { loopAt = 0; syncHeard(false); };
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]'); if (!a || !top || e.defaultPrevented) return;
+    const u = new URL(a.href, location.href); if (u.origin !== location.origin || u.pathname !== '/') return;
+    e.preventDefault(); if (/[#&][zq]=/.test(u.hash)) top.ltPlay(u.hash);
+  });
+  report();
+})();

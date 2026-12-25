@@ -1,0 +1,95 @@
+// Gives the queue page the storage it had as a Claude artifact (window.claude.use('db')), kept in this site's database.
+// A copy of everything stays on this device, so the queue opens at once and without a connection; changes made offline
+// wait in an outbox and are sent later.
+(() => {
+  window.LQ_TRIAL = true;
+  const docs = new Map(), subs = new Set(), OUT = 'lqt-out', STORE = 'lt-data';
+  let rev = 0, live = false, readyRes, saveT = null, busy = false, again = false, sending = null;
+  const ready = new Promise(r => { readyRes = r; });
+  const rd = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+  let out = rd(OUT, []);
+  const saveOut = () => { try { localStorage.setItem(OUT, JSON.stringify(out)); } catch (e) {} };
+  const copy = t => JSON.parse(t);
+  const tell = s => { try { parent !== window && parent.ltStatus && parent.ltStatus(s); } catch (e) {} };
+
+  const docSnap = path => { const t = docs.get(path); return { id: path.slice(path.indexOf('/') + 1), exists: t != null, data: () => t == null ? undefined : copy(t), metadata: { fromCache: !live, hasPendingWrites: false } }; };
+  const colSnap = c => { const pre = c + '/', ds = [...docs.keys()].filter(k => k.startsWith(pre)).sort().map(docSnap); return { docs: ds, size: ds.length, empty: !ds.length, forEach: f => ds.forEach(f), metadata: { fromCache: !live, hasPendingWrites: false } }; };
+  const snapOf = s => s.col ? colSnap(s.key) : docSnap(s.key);
+  const fire = s => { if (subs.has(s)) try { s.next(snapOf(s)); } catch (e) { console.error(e); } };
+  const changed = paths => subs.forEach(s => { if (paths.some(p => s.col ? p.startsWith(s.key + '/') : p === s.key)) fire(s); });
+  const listen = (key, col, next) => { const s = { key, col, next }; subs.add(s); ready.then(() => fire(s)); return () => subs.delete(s); };
+
+  function put(path, text) {
+    if (text === null) docs.delete(path); else docs.set(path, text);
+    out = out.filter(o => o[0] !== path); out.push([path, text]); saveOut();
+    setTimeout(() => changed([path]), 0); keep(); send();
+    return Promise.resolve();   // kept on this device from here on; the outbox delivers it
+  }
+  const doc = path => ({
+    id: path.slice(path.indexOf('/') + 1), path,
+    get: () => ready.then(() => docSnap(path)),
+    set: v => put(path, JSON.stringify(v)),
+    update: v => ready.then(() => { const t = docs.get(path); if (t == null) throw Object.assign(new Error('No document'), { code: 'not_found' }); return put(path, JSON.stringify(Object.assign(copy(t), v))); }),
+    delete: () => put(path, null),
+    onSnapshot: (next, err) => listen(path, false, next)
+  });
+  const db = { doc, collection: c => ({ doc: id => doc(c + '/' + id), get: () => ready.then(() => colSnap(c)), onSnapshot: (next, err) => listen(c, true, next) }) };
+
+  async function call(path, opt) {
+    const r = await fetch(path, Object.assign({ redirect: 'manual', cache: 'no-store', headers: { 'Content-Type': 'application/json' } }, opt));
+    if (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403) { tell('signin'); throw Object.assign(new Error('Sign in again'), { code: 'signin' }); }
+    if (!r.ok) throw Object.assign(new Error('http ' + r.status), { code: 'http_' + r.status, status: r.status });
+    return r.json();
+  }
+  function send() {
+    if (sending) return sending;
+    if (!out.length || !navigator.onLine) return Promise.resolve();
+    sending = (async () => {
+      try {
+        while (out.length) {
+          const part = out.slice(0, 100); await call('/api/write', { method: 'POST', body: JSON.stringify(part) });
+          out = out.filter(o => !part.includes(o)); saveOut(); tell('ok');
+        }
+      } catch (e) { if (e.code !== 'signin') tell('unsent'); }
+      sending = null;
+    })();
+    return sending;
+  }
+  async function pull() {
+    if (busy) { again = true; return; } busy = true;
+    try {
+      await send(); const hit = []; let first = !live;
+      for (;;) {
+        const r = await call('/api/docs?since=' + rev), mine = new Set(out.map(o => o[0]));
+        // A change still waiting to be sent from here wins over an older one from the server.
+        r.docs.forEach(([p, d]) => { if (mine.has(p)) return; const t = d === null ? null : JSON.stringify(d); if ((docs.get(p) ?? null) === t) return; if (t === null) docs.delete(p); else docs.set(p, t); hit.push(p); });
+        rev = r.rev; if (!r.more) break;
+      }
+      live = true; tell('ok'); if (hit.length) { changed(hit); keep(); }
+      if (first) { readyRes(); if (!hit.length) keep(); }
+    } catch (e) { if (docs.size) readyRes(); }
+    busy = false; if (again) { again = false; pull(); }
+  }
+  function keep() { clearTimeout(saveT); saveT = setTimeout(async () => { try { const c = await caches.open(STORE); await c.put('/lt-snapshot', new Response(JSON.stringify({ rev, docs: [...docs] }))); } catch (e) {} }, 1500); }
+  async function start() {
+    try { const r = await (await caches.open(STORE)).match('/lt-snapshot'); if (r) { const s = await r.json(); rev = s.rev || 0; s.docs.forEach(([p, t]) => docs.set(p, t)); } } catch (e) {}
+    out.forEach(([p, t]) => t === null ? docs.delete(p) : docs.set(p, t));
+    if (docs.size) readyRes();
+    pull();
+  }
+  start();
+  addEventListener('online', pull);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
+  setInterval(() => { if (!document.hidden) pull(); }, 30e3);
+
+  // The queue reads the player's finished marks through "Google Sheets"; here they come from this site. Nothing else is
+  // reachable, so the trial cannot start a real task or touch the real sheet.
+  const mcp = { callTool: async (server, tool, args) => {
+    if (server === 'Google Sheets' && args && args.spreadsheetId === 'trial') return { payload: await call('/api/heard') };
+    if (server === 'Google Sheets') return { payload: { values: [] } };
+    throw Object.assign(new Error('Not part of the trial'), { code: 'trial' });
+  } };
+  const downloads = null;
+  window.claude = { use: k => Promise.resolve(k === 'db' ? db : k === 'mcp' ? mcp : k === 'downloads' ? downloads : null) };
+  window.ltPull = pull;
+})();

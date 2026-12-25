@@ -1,0 +1,48 @@
+<style>
+:root{--ltb:calc(58px + env(safe-area-inset-bottom))}
+body{padding-bottom:var(--ltb)}
+.fn{bottom:calc(var(--ltb) + 10px)}
+.grid{min-height:max(330px,min(480px,calc(100svh - 394px)))}
+#ltq{position:fixed;inset:0 0 var(--ltb) 0;width:100%;height:calc(100% - var(--ltb));border:0;background:var(--bg);z-index:30}
+#ltbar{position:fixed;left:0;right:0;bottom:0;height:var(--ltb);padding:0 8px env(safe-area-inset-bottom);z-index:31;display:flex;gap:6px;background:var(--bt);border-top:1px solid var(--ln)}
+#ltbar button{flex:1;min-width:0;height:46px;margin:6px 0;border-radius:12px;font-size:16px;font-weight:600;background:transparent;box-shadow:none;color:var(--mu);white-space:nowrap}
+#ltbar button[aria-pressed=true]{background:var(--ac);color:var(--on)}
+#ltbar b{font-weight:600;font-size:13px;opacity:.85}
+#ltnote{position:fixed;left:0;right:0;bottom:var(--ltb);z-index:32;padding:10px 14px;background:#8a4b00;color:#fff;font-size:15px;font-weight:600;text-align:center}
+#ltnote a{color:#fff;display:inline-block;padding:6px 10px}
+</style>
+<iframe id="ltq" title="Your queue" hidden></iframe>
+<div id="ltnote" role="status" hidden></div>
+<nav id="ltbar" aria-label="Sections">
+  <button type="button" data-v="review">To Sort <b></b></button>
+  <button type="button" data-v="next">Playlist <b></b></button>
+  <button type="button" data-v="player">Player</button>
+</nav>
+<script>
+// The queue opens over the player in a frame, so looking at it never stops the audio.
+(() => {
+  const q = document.getElementById('ltq'), bar = document.getElementById('ltbar'), note = document.getElementById('ltnote');
+  const btn = v => bar.querySelector('[data-v="' + v + '"]');
+  let at = 'player', loaded = false;
+  const press = () => bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === at)));
+  function show(v) {
+    at = v; press(); q.hidden = v === 'player'; document.documentElement.style.overflow = v === 'player' ? '' : 'hidden';
+    if (v !== 'player') try { q.contentWindow.ltShow(v); } catch (e) {}
+    try { sessionStorage.setItem('lt-at', v); } catch (e) {}
+  }
+  const open = () => { if (!loaded) { loaded = true; q.src = '/queue'; } };
+  q.addEventListener('load', () => { if (at !== 'player') show(at); });
+  bar.querySelectorAll('button').forEach(b => { b.onclick = () => { open(); show(b.dataset.v); }; });
+  window.ltQueue = s => { btn('review').lastElementChild.textContent = s.sort; btn('next').lastElementChild.textContent = s.list; if (at !== 'player' && (s.view === 'review' || s.view === 'next') && s.view !== at) { at = s.view; press(); } };
+  window.ltPlay = hash => { try { sessionStorage.setItem('lt-at', 'player'); } catch (e) {} location.hash = hash; location.reload(); };
+  window.ltHeardSent = () => { try { q.contentWindow.ltHeard(); } catch (e) {} };
+  window.ltStatus = s => {
+    note.hidden = s === 'ok'; if (s === 'signin') note.innerHTML = 'Your sign-in has run out. <a href="/signin">Sign in</a>';
+    if (s === 'unsent') note.textContent = 'Some changes are saved on this phone only for now. They will be sent when the connection is back.';
+  };
+  // The player's own "Refresh" link opens the Playlist here instead of the Claude page.
+  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a.rf'); if (a) { e.preventDefault(); open(); show('next'); } }, true);
+  let was = 'player'; try { was = sessionStorage.getItem('lt-at') || 'review'; } catch (e) {}
+  open(); show(location.hash.length > 3 ? 'player' : was);
+})();
+</script>

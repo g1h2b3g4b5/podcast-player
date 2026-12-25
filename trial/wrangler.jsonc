@@ -1,0 +1,18 @@
+{
+  // The private trial of the merged player and queue. Deployed by Cloudflare Workers Builds from this folder.
+  // No static assets on purpose: a Worker with assets does not get ctx.access, and the sign-in check needs it.
+  "name": "listening-trial",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "listening-trial", "database_id": "e2bba6d2-a7ea-40f2-9b5f-1fdb64a947b7" }
+  ],
+  // Recordings are still published to the current player's site; the trial passes them through.
+  "vars": { "AUDIO_BASE": "https://g1h2b3g4b5.github.io/podcast-player/" },
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html", "**/*.txt", "**/*.css"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }
+  ]
+}
