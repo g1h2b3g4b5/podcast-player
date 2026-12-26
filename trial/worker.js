@@ -7,6 +7,7 @@ import ICON512 from '../icon-512.png';
 import SHELL from './shell.html';
 import SHIM from './shim.txt';
 import GLUE from './glue.txt';
+import PLAY from './play.txt';
 import SW from './sw.txt';
 import SETUP from './setup.html';
 
@@ -16,8 +17,9 @@ const js = s => new Response(s, { headers: H('text/javascript; charset=utf-8') }
 const json = (s, status = 200) => new Response(typeof s === 'string' ? s : JSON.stringify(s), { status, headers: H('application/json') });
 const PAGE = 300, MAX_OPS = 200, MAX_BODY = 1_900_000;
 
-// The player page, with its manifest fetched signed in and the To Sort / Playlist bar added.
+// The player page, with its manifest fetched signed in, Play started in place (play.txt), and the To Sort / Playlist bar added.
 const HOME = PLAYER.replace('<link rel="manifest" href="manifest.json">', '<link rel="manifest" href="manifest.json" crossorigin="use-credentials"><script>window.PP_HEARD_URL="/api/heard"</script>')
+  .replace('\nif (Q.length) load(i, false, startAt);', m => '\n' + PLAY + m)
   .replace('</body>', () => SHELL + '\n</body>');
 
 export default {
@@ -97,7 +99,7 @@ async function heardList(env) {
 // Recordings, with byte ranges passed through so skipping works.
 async function audio(req, env, url) {
   const name = url.pathname.slice(3);
-  if (!/^[\w%.~-]+\.(mp3|json)$/.test(name)) return json({ error: 'not found' }, 404);
+  if (!/^[\w%.~-]+\.(mp3|m4a|json)$/.test(name)) return json({ error: 'not found' }, 404);
   const h = new Headers(); for (const k of ['Range', 'If-Range', 'If-None-Match', 'If-Modified-Since']) { const v = req.headers.get(k); if (v) h.set(k, v); }
   const r = await fetch(env.AUDIO_BASE + 'a/' + name + url.search, { method: req.method, headers: h });
   const out = new Headers({ 'Cache-Control': 'private, max-age=600', 'X-Content-Type-Options': 'nosniff' });

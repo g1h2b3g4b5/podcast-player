@@ -1,0 +1,31 @@
+// Added to the player's own script by worker.js. A Play link from the queue starts right here instead of reloading the
+// page: after a reload the browser no longer counts the press, so the list loaded paused and needed a second press.
+// Reads the link the same way the player does when it opens with one. Answers false when it cannot (then the page reloads).
+window.ltPlayHere = async hash => {
+  const get = re => (hash.match(re) || [])[1];
+  const inflate = async s => JSON.parse(await new Response(new Blob([unb64(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text());
+  let raw, items, pl = null;
+  try {
+    const z = get(/[#&]z=([\w-]+)/), q = get(/[#&]q=([\w-]+)/);
+    raw = z ? await inflate(z) : JSON.parse(new TextDecoder().decode(unb64(q))); items = toItems(raw);
+  } catch (e) { return false; }
+  if (!items.length) return false;
+  try { const o = await inflate(get(/[#&]pl=([\w-]+)/)); if (Array.isArray(o.s)) pl = { cur: o.c || '', secs: o.s.filter(x => Array.isArray(x) && x[0] && x[1]) }; } catch (e) {}
+  if (chiming) return false;   // between two episodes: the player is busy lining up the next one
+  try { savePos(); } catch (e) {}
+  const lf = get(/[#&]f=([\w-]+)/), le = get(/[#&]e=(\d+)/);
+  if (lf && le) ls.set('pp-loop', { f: lf, e: le }); else if (lf === '0') ls.set('pp-loop', null);
+  hashOrderAt = +get(/[#&]o=(\d+)/) || 0;
+  PL = pl && { at: +get(/[#&]pa=(\d+)/) || Date.now(), cur: pl.cur, o: hashOrderAt, secs: pl.secs.map(x => x[0] === pl.cur ? [x[0], x[1], 1, raw] : x) };
+  ls.set('pp-pl', PL);
+  const po = ls.get('pp-order', null);
+  if (po && po.ids && po.at > hashOrderAt) items = slotMerge(items, po.ids); else ls.set('pp-order', { ids: items.map(q => q.id), at: hashOrderAt });
+  Q = items; ls.set('pp-queue', Q); ls.set('pp-back', null);
+  const bp = hash.match(/[#&]bp=(lv-[\w-]+)~(\d+)~(\d+)/);
+  if (bp && (!BK || +bp[3] > (BK.at || 0) + 60e3) && !H.has(bp[1])) { BK = { id: bp[1], t: +bp[2], at: +bp[3] }; ls.set('pp-book', BK); P[BK.id] = BK.t; ls.set('pp-posmap', P); }
+  lfPL = null; hydTried.clear(); for (const k in hydJob) delete hydJob[k];
+  renderList(); renderPL(); hydrateAll();
+  const k = Math.max(0, bookStart(Q, Q.findIndex(q => !(q.id && H.has(q.id)))));
+  load(k, true, resumeAt(Q[k])); window.scrollTo(0, 0);
+  return true;
+};
