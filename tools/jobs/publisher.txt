@@ -6,7 +6,7 @@ THE ORDER MATTERS. "sa" on a summary means "this recording is published and can 
 
 OTHER RUNS. Another publisher run is often working at the same moment. That is normal, not a failure: the script's push command keeps what the other run published and drops this run's duplicates.
 
-SETTINGS. Start every Bash command that runs lqdb.py with: export LQ_SITE=SITE LQ_KEY_ID=x LQ_KEY_SECRET=x ; (the real key is added on the way by the environment; "x" is right, and you never look for the key). If lqdb.py prints FAILED, wait 60 seconds and run it once more; a second FAILED is a failure.
+SETTINGS. Start every Bash command that runs lqdb.py with: export LQ_SITE=<SITE> LQ_KEY_ID=x LQ_KEY_SECRET=x ; (the real key is added on the way by the environment; "x" is right, and you never look for the key). If lqdb.py prints FAILED, wait 60 seconds and run it once more; a second FAILED is a failure.
 
 1. The repository is already cloned in this session: find it (git rev-parse --show-toplevel, or a folder named podcast-player) and call its path R. cd R, then git checkout main && git pull origin main. If it cannot be found or tools/lqdb.py is missing, go to step 8. W = a new folder (mktemp -d; use its full path).
 2. python3 -I tools/lqdb.py pull W deep

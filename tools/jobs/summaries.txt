@@ -4,9 +4,9 @@ LIMITS. The only code you run is tools/lqdb.py, tools/lqart.py and tools/lqdeep.
 
 NOTIFICATIONS. Send no progress messages. Only when something failed, was skipped or needs Ryan: at the very end load PushNotification (ToolSearch "select:PushNotification") and send ONE (status proactive) that starts "Listening Queue summaries: " with what failed and the exact error in one or two sentences. Videos are not skipped items. A run that found nothing, or did everything, sends none. The one other notification is in step 3.
 
-SETTINGS. Start every Bash command that runs lqdb.py with: export LQ_SITE=SITE LQ_KEY_ID=x LQ_KEY_SECRET=x ; (the real key is added on the way by the environment; "x" is right, and you never look for the key). If lqdb.py prints FAILED, wait 60 seconds and run it once more; if it fails again, that is a failure: stop and report its line.
+SETTINGS. Start every Bash command that runs lqdb.py with: export LQ_SITE=<SITE> LQ_KEY_ID=x LQ_KEY_SECRET=x ; (the real key is added on the way by the environment; "x" is right, and you never look for the key). If lqdb.py prints FAILED, wait 60 seconds and run it once more; if it fails again, that is a failure: stop and report its line.
 
-1. W = a new folder (mktemp -d; use its full path everywhere). git clone -q --depth 1 -b BRANCH https://github.com/g1h2b3g4b5/podcast-player W/repo ; T = W/repo/tools. If the clone fails or T/lqdb.py is missing, stop and report it.
+1. W = a new folder (mktemp -d; use its full path everywhere). git clone -q --depth 1 -b <BRANCH> https://github.com/g1h2b3g4b5/podcast-player W/repo ; T = W/repo/tools. If the clone fails or T/lqdb.py is missing, stop and report it.
 2. python3 -I T/lqdb.py free W   (Bash timeout 600000). BUSY means another run is still working: run it again, up to 4 more times, then stop and report it as a failure. Then:
    python3 -I T/lqdb.py pull W feed state deep config/deep config/seg config/blogs config/blogSubs config/blogRules
    python3 -I T/lqdb.py heard W/loop.json
@@ -28,5 +28,5 @@ SETTINGS. Start every Bash command that runs lqdb.py with: export LQ_SITE=SITE L
    Check it with python3 -I T/lqdeep.py segcheck W <job id> . If it prints BAD, redo that job once with the reason added; if it is BAD again, leave it (finalize saves it as an ordinary summary).
 8. progress 5 "Finishing summaries". python3 -I T/lqdeep.py finalize W . Then progress 6 "Saving", and save every batch file it listed: python3 -I T/lqdb.py push --from W W/batch_0.json W/batch_1.json ... ("changed meanwhile" means another run saved that one: normal.)
 9. Write the final progress (step 5).
-10. If at least one document with "p" was saved, start the audio publisher: ToolSearch "select:mcp__claude-code-remote__fire_trigger", then fire_trigger ONCE with trigger_id "PUBLISHER" and text "Started by the summaries task: new summaries were just saved." If the call fails, wait 30 seconds and try once more; a second failure is reported: the summaries are saved, and their recordings come with the publisher's next scheduled run (8:47 AM or PM Central). Never start any other task.
+10. If at least one document with "p" was saved, start the audio publisher: ToolSearch "select:mcp__claude-code-remote__fire_trigger", then fire_trigger ONCE with trigger_id "<PUBLISHER>" and text "Started by the summaries task: new summaries were just saved." If the call fails, wait 30 seconds and try once more; a second failure is reported: the summaries are saved, and their recordings come with the publisher's next scheduled run (8:47 AM or PM Central). Never start any other task.
 11. Reply in at most three lines: summaries written (podcasts, blog posts, how many in segments), whether the publisher was started, and anything that failed with its exact error.
