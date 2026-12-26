@@ -21,7 +21,7 @@ Spoken shape (Ryan, Nov 28 2026): a chain is read from the furthest post outward
 retweet, here is the furthest post in the chain, from A: ..." then "This was then retweeted by B, who said: ..." and
 finally "This was then retweeted by Joel Berry, who said: ...". Plain reposts are read too. Pictures are described.
 No redundancy (Dec 1 2026): a post is read in full once across all accounts; a repost of it is dropped, and a quote of it
-gets a one-line pointer ("quoted the James Lindsay post from today's James Lindsay tweets, the one beginning ...").
+gets a one-line pointer ("quoted the James Lindsay post from Friday's James Lindsay tweets, the one beginning ...").
 """
 import datetime as dt, hashlib, json, os, re, sys, time, urllib.request
 
@@ -33,7 +33,7 @@ ISO = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
 FIRST_HOURS = 26     # first run for an account: this far back
 MAX_POSTS = 60       # per account per day
 PAGES = 6            # timeline pages (about 20 posts each)
-KEEP_DAYS = 14       # digests stay listed this long
+KEEP_DAYS = 15       # digests stay listed this long, counted from the day their posts are from
 WPM = 165
 API = 'https://api.fxtwitter.com'
 
@@ -178,7 +178,8 @@ def timeline(h, since, seen, pages=PAGES, cap=MAX_POSTS):
                 continue
             if tid in seen or any(p['t'].get('id') == t.get('id') for p in posts):
                 continue
-            posts.append({'t': t, 'repost': not mine or bool(t.get('reposted_by'))})
+            rp = not mine or bool(t.get('reposted_by'))
+            posts.append({'t': t, 'repost': rp, 'ts': when.timestamp() if when and not rp else None})
         cursor = (d.get('cursor') or {}).get('bottom')
         if old_own >= 2 or not cursor or len(posts) >= cap:
             break
@@ -215,7 +216,7 @@ def fetch(D):
     """No redundancy across accounts (Ryan, Dec 1 2026): a post is read in full only once. A plain repost of a post
     already read (in any account's list today, or in the last few days) is dropped and does not take one of the
     account's daily places. A quote post or retweet chain that builds on a post already read gets a short reference
-    to it ("quoted the James Lindsay post from today's James Lindsay tweets, the one beginning ...") and then only
+    to it ("quoted the James Lindsay post from Friday's James Lindsay tweets, the one beginning ...") and then only
     the new commentary is read. Each account's own posts are claimed first, so a post is read in full under its author."""
     accts = (lqart.load(f'{D}/config/xAccts.json', {}) or {}).get('list') or []
     feed = lqart.load(f'{D}/feed/tw.json', {}) or {}
@@ -281,7 +282,7 @@ def fetch(D):
                 c['heard'] = dict(prior, same=prior.get('in') == name)
             else:
                 heard[c['id']] = {'n': c['name'], 'in': name, 's': snippet(c), 'd': day, 'item': str(t.get('id'))}
-        x['keep'].append({'k': p['k'], 'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch, 'score': score(t)})
+        x['keep'].append({'k': p['k'], 'id': str(t.get('id')), 'repost': not mine, 'thread': bool(mine and rep), 'chain': ch, 'score': score(t), 'ts': p.get('ts')})
 
     # 2. each account's own posts first, so a post is read in full under the account that wrote it
     for x in A:
@@ -366,15 +367,35 @@ def say(c, desc):
     return (body + (' ' if body and m else '') + m).strip() or '(no text)'
 
 
+CENTRAL = dt.timezone(dt.timedelta(hours=-6))
+DAY_START = 4         # a post from before 4 in the morning counts with the evening before it
+
+
+def days_of(a):
+    """The first and last day an account's posts are from. Dec 26, 2026 (Ryan: "These are tweets from yesterday but the
+    date is today's"): the run is early in the morning and reads the posts since the last run, so a list is dated by
+    its posts, not by when it was made. A repost shows only when the first author posted it, so a list of nothing but
+    reposts takes the day before the run."""
+    shift = dt.timedelta(hours=DAY_START)
+    at = [dt.datetime.fromtimestamp(it['ts'], CENTRAL) for it in a['items'] if it.get('ts')] or [NOW.astimezone(CENTRAL) - dt.timedelta(hours=12)]
+    ds = sorted((x - shift).date() for x in at)
+    return ds[0], ds[-1]
+
+
+def label_of(a):
+    """Fri, Dec 25; or, after a missed run, Dec 24 to Dec 25."""
+    d1, d2 = days_of(a)
+    return f'{d2:%a, %b} {d2.day}' if d1 == d2 else f'{d1:%b} {d1.day} to {d2:%b} {d2.day}'
+
+
 def heard_ref(c):
     """A short pointer to a post already read in full, instead of reading it again (Ryan, Dec 1 2026)."""
     hd = c['heard']
     if hd.get('same'):
         where = 'read earlier in this list'
-    elif hd.get('d') == NOW.astimezone(dt.timezone(dt.timedelta(hours=-6))).strftime('%Y-%m-%d'):
-        where = f"from today's {hd['in']} tweets"
     else:
-        where = f"from {dt.date.fromisoformat(hd['d']).strftime('%A')}'s {hd['in']} tweets"
+        # hd['d'] is the morning the list was made; the list itself is named for the day before
+        where = f"from {(dt.date.fromisoformat(hd['d']) - dt.timedelta(days=1)).strftime('%A')}'s {hd['in']} tweets"
     return f"the {hd['n']} post {where}, {hd['s']}"
 
 
@@ -424,9 +445,11 @@ def posts(D):
     print(f'posts: {len(out)} (list in {D}/posts.json, write {D}/interp.json as {{key: interpretation or ""}})')
 
 
-def head(a, ct):
+def head(a):
     n = len(a['items'])
-    out = f'{a["name"]} on X, {n} post{"s" if n != 1 else ""} from {ct.strftime("%A")}, {ct.strftime("%B")} {ct.day}'
+    d1, d2 = days_of(a)
+    when = f'{d2:%A}, {d2:%B} {d2.day}' if d1 == d2 else f'{d1:%A}, {d1:%B} {d1.day} to {d2:%A}, {d2:%B} {d2.day}'
+    out = f'{a["name"]} on X, {n} post{"s" if n != 1 else ""} from {when}'
     if a.get('mins') and a.get('of', 0) > n:
         m = a['mins']
         return out + f', the ones with the most interactions of {a["of"]}, kept to about {m:g} minute{"s" if m != 1 else ""}.'
@@ -450,7 +473,7 @@ def fit(data, desc, interp, heard, ct):
     for h, a in data['accts'].items():
         if not a.get('mins') or not a['items']:
             continue
-        budget = a['mins'] * 60 - len(head(dict(a, of=a['of'] + 1), ct).split()) / WPM * 60
+        budget = a['mins'] * 60 - len(head(dict(a, of=a['of'] + 1)).split()) / WPM * 60
         cost = {id(it): (len(' '.join(item_paras(a['name'], it, desc, interp, h)).split()) + 2) / WPM * 60 for it in a['items']}
         keep, used = set(), 0.0
         for it in sorted(a['items'], key=lambda i: i.get('score', 0), reverse=True):
@@ -497,7 +520,6 @@ def build(D):
     feed = lqart.load(f'{D}/feed/tw.json', {}) or {}
     ct = NOW.astimezone(dt.timezone(dt.timedelta(hours=-6)))
     day = ct.strftime('%Y-%m-%d')
-    label = ct.strftime('%a, %b ') + str(ct.day)
     live = {(a.get('h') if isinstance(a, dict) else str(a)).strip().lstrip('@').lower() for a in ((lqart.load(f'{D}/config/xAccts.json', {}) or {}).get('list') or [])}
     writes, items = [], [it for it in (feed.get('items') or []) if (NOW - (lqart.pdate(it.get('pub')) or NOW)).days < KEEP_DAYS and str(it.get('x') or '').lower() in live]
     seen, last = dict(feed.get('seen') or {}), dict(feed.get('last') or {})
@@ -512,7 +534,7 @@ def build(D):
         iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{day}'.encode()).hexdigest()[:14]
         if any(x['id'] == iid for x in items):
             iid = 'b-' + hashlib.sha1(f'x:{h.lower()}:{data["at"]}'.encode()).hexdigest()[:14]   # a second run the same day
-        paras, im = [head(a, ct)], []
+        paras, im = [head(a)], []
         for k, it in enumerate(a['items']):
             s0 = len(paras)
             if k:
@@ -529,7 +551,7 @@ def build(D):
         stamp = NOW.strftime('%Y-%m-%dT%H:%M:%S.000Z')
         writes.append({'op': 'set', 'collection': 'deep', 'doc_id': 'bf-' + iid[2:], 'data': dict({'p': rows, 'at': ISO(NOW), 'src': 'art', 'full': 1, 'dur': secs}, **({'im': im} if im else {}))})
         writes.append({'op': 'set', 'collection': 'state', 'doc_id': iid, 'data': {'s': 'later', 'at': stamp, 'm': 'f'}})
-        items.append({'id': iid, 'title': f'{name} on X · {label}', 'ch': f'{name} on X', 'pub': ISO(NOW), 'url': f'https://x.com/{h}',
+        items.append({'id': iid, 'title': f'{name} on X · {label_of(a)}', 'ch': f'{name} on X', 'pub': ISO(dt.datetime.combine(days_of(a)[1], dt.time(20), CENTRAL).astimezone(dt.timezone.utc)), 'url': f'https://x.com/{h}',
                       'desc': f'{len(a["items"])} posts read aloud, pictures described.', 'art': 1, 'tw': 1, 'x': h, 'words': n, 'dur': secs})
     os.makedirs(f'{D}/out', exist_ok=True)
     json.dump(writes, open(f'{D}/tbatch.json', 'w'))
