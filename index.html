@@ -1867,7 +1867,7 @@ function renderPL(){
       dt.appendChild(ul);
     }
     if (extra) {
-      const p = document.createElement('div'); p.className = 'none'; p.textContent = 'On YouTube: tap one to open it, then Share \u2192 NewPipe.'; dt.appendChild(p);
+      const p = document.createElement('div'); p.className = 'none'; p.textContent = 'On YouTube: tap one to open it.'; dt.appendChild(p);
       const ul = document.createElement('ul');
       studyRows.forEach(r => { const li = document.createElement('li'), a = document.createElement('a'); a.href = r[2]; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'display:block;color:inherit;text-decoration:none';
         const t = document.createElement('span'); t.textContent = r[0]; const s2 = document.createElement('small'); s2.textContent = r[1] || ''; a.append(t, s2); li.appendChild(a); ul.appendChild(li); });
