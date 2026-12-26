@@ -36,6 +36,7 @@ export default {
     if (!ctx.access) return html('<!doctype html><meta name="viewport" content="width=device-width"><title>Private</title><p style="font:18px system-ui;padding:24px">This page is private. Sign-in (Cloudflare Access) is not turned on for it yet, so it shows nothing.</p>', 403);
     const url = new URL(req.url), p = url.pathname;
     try {
+      if (p.startsWith('/api/job/')) return await job(req, env, url, p.slice(9));
       if (req.method === 'POST') {
         // Only this site's own pages may write.
         if (req.headers.get('Origin') !== url.origin) return json({ error: 'origin' }, 403);
@@ -85,14 +86,19 @@ async function docs(url, env) {
   const last = results.length ? results[results.length - 1].rev : since;
   return json('{"rev":' + last + ',"more":' + (results.length === PAGE) + ',"docs":[' + results.map(r => '[' + JSON.stringify(r.path) + ',' + (r.data === null ? 'null' : r.data) + ']').join(',') + ']}');
 }
+function badOps(ops) {
+  if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS) return 'ops';
+  for (const o of ops) {
+    if (!Array.isArray(o) || typeof o[0] !== 'string' || !/^[\w-]+\/[^/]{1,200}$/.test(o[0]) || !(o[1] === null || typeof o[1] === 'string')) return 'op';
+    if (!(o[2] == null || (Number.isInteger(o[2]) && o[2] >= 0))) return 'op';
+    if (o[1] !== null) try { JSON.parse(o[1]); } catch (e) { return 'json'; }
+  }
+  return '';
+}
 // Body: [[path, document as JSON text, or null to delete], ...]. Each write gets the next revision number.
 async function write(req, env) {
-  const ops = await req.json();
-  if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS) return json({ error: 'ops' }, 400);
-  for (const o of ops) {
-    if (!Array.isArray(o) || typeof o[0] !== 'string' || !/^[\w-]+\/[^/]{1,200}$/.test(o[0]) || !(o[1] === null || typeof o[1] === 'string')) return json({ error: 'op' }, 400);
-    if (o[1] !== null) try { JSON.parse(o[1]); } catch (e) { return json({ error: 'json' }, 400); }
-  }
+  const ops = await req.json(), bad = badOps(ops);
+  if (bad) return json({ error: bad }, 400);
   const st = env.DB.prepare('INSERT INTO docs (path, data, rev) VALUES (?, ?, (SELECT COALESCE(MAX(rev), 0) + 1 FROM docs)) ON CONFLICT(path) DO UPDATE SET data = excluded.data, rev = excluded.rev');
   await env.DB.batch(ops.map(o => st.bind(o[0], o[1])));
   return json({ ok: true });
@@ -107,6 +113,39 @@ async function heardAdd(req, env) {
 async function heardList(env) {
   const { results } = await env.DB.prepare('SELECT at, id FROM heard ORDER BY n DESC LIMIT 600').all();
   return json({ values: results.reverse().map(r => [r.at, r.id]) });
+}
+// ---- For the background jobs (tools/lqdb.py), which pass the sign-in with an Access service token. They send no Origin,
+// so they must send the X-LQ-Job header instead: another website cannot make a visitor's browser send that.
+async function job(req, env, url, what) {
+  if (req.headers.get('X-LQ-Job') !== '1' || req.headers.get('Origin')) return json({ error: 'job header' }, 403);
+  if (req.method === 'GET' && what === 'docs') {
+    const c = url.searchParams.get('c') || '', after = url.searchParams.get('after') || '';
+    if (!/^[\w-]{1,40}$/.test(c)) return json({ error: 'collection' }, 400);
+    const { results } = await env.DB.prepare("SELECT path, data, rev FROM docs WHERE path > ? AND path < ? AND data IS NOT NULL ORDER BY path LIMIT " + PAGE)
+      .bind(after.startsWith(c + '/') ? after : c + '/', c + '0').all();
+    return json('{"more":' + (results.length === PAGE) + ',"docs":[' + results.map(r => '[' + JSON.stringify(r.path) + ',' + r.data + ',' + r.rev + ']').join(',') + ']}');
+  }
+  if (req.method === 'GET' && what === 'doc') {
+    const r = await env.DB.prepare('SELECT data, rev FROM docs WHERE path = ? AND data IS NOT NULL').bind(url.searchParams.get('p') || '').first();
+    return json(r ? '{"exists":true,"rev":' + r.rev + ',"data":' + r.data + '}' : '{"exists":false}');
+  }
+  if (req.method === 'GET' && what === 'heard') return await heardList(env);
+  if (req.method !== 'POST') return json({ error: 'not found' }, 404);
+  if (what === 'file') return await fileIn(req, env, url);
+  if (+req.headers.get('Content-Length') > MAX_BODY) return json({ error: 'too big' }, 413);
+  if (what === 'fire') return await fireTask(req, env);
+  if (what === 'write') return await jobWrite(req, env);
+  return json({ error: 'not found' }, 404);
+}
+// Body: [[path, document as JSON text or null, ifRev], ...]. ifRev: null = write whatever is there, 0 = only if there is
+// no such document, n = only if it is still at that revision. Answers true or false for each.
+async function jobWrite(req, env) {
+  const ops = await req.json(), bad = badOps(ops);
+  if (bad) return json({ error: bad }, 400);
+  const next = '(SELECT COALESCE(MAX(rev), 0) + 1 FROM docs)', put = 'INSERT INTO docs (path, data, rev) VALUES (?1, ?2, ' + next + ') ON CONFLICT(path) DO UPDATE SET data = excluded.data, rev = excluded.rev';
+  const any = env.DB.prepare(put), fresh = env.DB.prepare(put + ' WHERE docs.data IS NULL'), same = env.DB.prepare('UPDATE docs SET data = ?2, rev = ' + next + ' WHERE path = ?1 AND rev = ?3 AND data IS NOT NULL');
+  const res = await env.DB.batch(ops.map(([p, d, v]) => v == null ? any.bind(p, d) : v === 0 ? fresh.bind(p, d) : same.bind(p, d, v)));
+  return json({ ok: res.map(r => r.meta.changes > 0) });
 }
 // JSON files arrive and leave gzipped, so the Worker never spends time on them.
 async function fileIn(req, env, url) {
