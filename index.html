@@ -56,13 +56,14 @@ ol{list-style:none;margin:0 auto;padding:0 12px 28px;max-width:720px}
 .pl ul li small{display:block;color:var(--mu);font-size:13px}.pl ul li.h{opacity:.55}
 .nowl{max-width:720px;margin:0 auto 20px;padding:0 12px}.nowl ol{padding:0 0 8px}.nowl[data-look] ol{padding:0 8px 8px}
 .nowh{display:flex;align-items:center;gap:10px;margin:0;padding:11px 10px;font-size:17px}
-[data-look]{--sc:var(--sl)}
-@media(prefers-color-scheme:dark){[data-look]{--sc:var(--sd)}}
-.nowl[data-look]{padding:0;border-left:5px solid var(--sc)}@media(max-width:744px){.nowl[data-look]{margin-left:12px;margin-right:12px}}
-.pl details[data-look]{border-left:5px solid var(--sc)}.pl details[data-look]>:not(summary){margin-left:8px}.pl details[data-look]>.go{width:calc(100% - 8px)}
+/* Dec 26, 2026 (Ryan, of the queue: "a little overly bright"): softened, the same mix as the Listening Queue. */
+[data-look]{--sc:color-mix(in srgb,var(--sl) 72%,#7b8494)}
+@media(prefers-color-scheme:dark){[data-look]{--sc:color-mix(in srgb,var(--sd) 72%,#7b8494)}}
+.nowl[data-look]{padding:0;border-left:4px solid color-mix(in srgb,var(--sc) 60%,var(--bt))}@media(max-width:744px){.nowl[data-look]{margin-left:12px;margin-right:12px}}
+.pl details[data-look]{border-left:4px solid color-mix(in srgb,var(--sc) 60%,var(--bt))}.pl details[data-look]>:not(summary){margin-left:8px}.pl details[data-look]>.go{width:calc(100% - 8px)}
 .pl details[data-look]>summary{padding:11px 10px;gap:10px}
-.nowh,.pl details[data-look]>summary{background:color-mix(in srgb,var(--sc,transparent) 11%,var(--bt))}
-.sicon{flex:0 0 auto;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--sc);color:var(--on)}.sicon svg{width:19px;height:19px}
+.nowh,.pl details[data-look]>summary{background:color-mix(in srgb,var(--sc,transparent) 5%,var(--bt))}
+.sicon{flex:0 0 auto;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:color-mix(in srgb,var(--sc) 15%,var(--bt));color:var(--sc)}.sicon svg{width:19px;height:19px}
 .pl .none{color:var(--mu);font-size:14px;padding:0 4px 14px}
 li{padding:10px 0 10px 4px;border-bottom:1px solid var(--ln);cursor:pointer;display:flex;align-items:center;gap:8px}
 li .lt{flex:1;min-width:0}
@@ -205,7 +206,7 @@ addEventListener('unhandledrejection', e => bb('reject', (e.reason && (e.reason.
 addEventListener('pagehide', () => ls.set('pp-bb', BB));
 document.addEventListener('visibilitychange', () => { bb(document.hidden ? 'screen-off-or-away' : 'screen-on'); if (document.hidden) ls.set('pp-bb', BB); });
 addEventListener('offline', () => bb('offline')); addEventListener('online', () => bb('online'));
-bb('opened', 'v65');
+bb('opened', 'v66');
 
 // ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
 // The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
@@ -2028,7 +2029,7 @@ $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); 
     const b = $('bbr'), cfg = loop();
     if (!cfg) { b.textContent = 'Open the player from your queue once (▶ Play all); then a report can be sent.'; return; }
     bb('REPORT', now()); ls.set('pp-bb', BB);
-    const head = 'v65 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
+    const head = 'v66 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
     const N = 1500, MAX = 8, body = BB.map(e => { const d = new Date(e[0]); return z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + e[1] + (e[2] ? ' ' + e[2] : ''); }).join('\n');
     const txt = head + '\n' + body.slice(-(N * MAX - head.length - 1)), parts = Math.ceil(txt.length / N), stamp = Date.now().toString(36);
     for (let n = 0; n < parts; n++) outboxAdd('dx-' + stamp + '-' + (n + 1) + 'of' + parts + ' ' + txt.slice(n * N, (n + 1) * N));
