@@ -1808,6 +1808,7 @@ function listLook(){
   delete w.dataset.look; h.innerHTML = ''; h.hidden = !(Q.length && sec); if (h.hidden) return;
   const b = document.createElement('b'); b.textContent = sec[1]; h.appendChild(b); secLook(w, key, b);
 }
+const AUDIBLE_URL = 'https://www.audible.com/library/titles';
 function renderPL(){
   listLook();
   const box = $('pl');
@@ -1856,6 +1857,11 @@ function renderPL(){
         if (can && r[0]) { li.style.cursor = 'pointer'; li.setAttribute('role', 'button'); li.tabIndex = 0; li.onclick = () => switchTo(key, r[0]); }
         ul.appendChild(li); });
       dt.appendChild(ul);
+    }
+    // Dec 26, 2026 (Ryan: "add in another option for audiobook. this link to my audible library"): Audible's books are locked
+    // to Audible, so this only opens his library there. The queue's Audiobook section has the same button.
+    if (key === 'book') {
+      const au2 = document.createElement('a'); au2.className = 'rf'; au2.style.margin = '0 0 14px 8px'; au2.href = AUDIBLE_URL; au2.target = '_blank'; au2.rel = 'noopener'; au2.textContent = '\u2197 Open my Audible library'; dt.appendChild(au2);
     }
     if (extra) {
       const p = document.createElement('div'); p.className = 'none'; p.textContent = 'On YouTube: tap one to open it, then Share \u2192 NewPipe.'; dt.appendChild(p);
