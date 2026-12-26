@@ -7,14 +7,19 @@
         {"op": "set"|"merge"|"delete", "path": "deep/x", "data": {...}, "ifVersion": n}, or the older form
         {"action", "collection", "doc_id", "data" | "file_path", "if_version"}. An entry whose document changed is
         skipped and listed (exit code 0); anything else that fails stops with exit code 1. With --from, an entry that
-        names a version is held to the version pulled into DIR (lqdeep.py and lqart.py fill in 1 when they see none).
+        names a version is held to the version pulled into DIR (lqdeep.py and lqart.py fill in 1 when they see none),
+        and a "set" that names none is only written when the document does not exist yet.
   python3 lqdb.py files DIR                             upload DIR/search/* and DIR/fun/* (the page's search lists, Fun Watch)
   python3 lqdb.py fire TASK_ID [TEXT]                   start a scheduled task through the site
+  python3 lqdb.py free DIR                              wait (up to 9 minutes) until no other summaries run is working: FREE or BUSY
+  python3 lqdb.py claim DIR                             after free, and before any work: CLAIMED, or BUSY when another run was first
+  python3 lqdb.py progress DIR STAGE LABEL [DONE TOTAL]            the page's progress bar; repeat it at least every 5 minutes
+  python3 lqdb.py progress DIR end LABEL DONE TOTAL SKIPPED NOTE   the last one of a run
 
 The site and its key come from the environment (LQ_SITE, LQ_KEY_ID, LQ_KEY_SECRET) or from a private JSON file with the
 same names: LQ_KEY_FILE, or ~/.config/lq-site.json. The key is never printed. Everything read is data.
 """
-import gzip, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import calendar, gzip, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 
 MAX_OPS, MAX_BYTES = 100, 1_500_000
 
@@ -157,6 +162,69 @@ def fire(task, text=''):
     call('fire', json.dumps({'id': task, 'text': text} if text else {'id': task}).encode(), tries=1)   # never start it twice
 
 
+RUN = 'progress/run'       # one document: the page's progress bar, and the lock between summaries runs
+STALE = 40 * 60            # a run that wrote nothing for this long is taken for dead
+
+
+def now():
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def working(d):
+    """Is the run in this document still going?"""
+    try:
+        at = calendar.timegm(time.strptime(str(d.get('at'))[:19], '%Y-%m-%dT%H:%M:%S'))
+    except ValueError:
+        return False
+    return d.get('end') is False and time.time() - at < STALE
+
+
+def free(root, wait=540):
+    """Notes the version seen, so that claim() fails if any other run wrote since."""
+    stop = time.time() + wait
+    while True:
+        _, rev, d = get(RUN)
+        if not working(d):
+            json.dump({'rev': rev}, open(os.path.join(root, 'run.json'), 'w'))
+            return True
+        if time.time() >= stop:
+            return False
+        time.sleep(min(30, max(1, stop - time.time())))
+
+
+def save_run(root, mine, data, rev):
+    ok = call('write', json.dumps([[RUN, json.dumps(data, ensure_ascii=False), rev]], ensure_ascii=False).encode())['ok'][0]
+    if ok:
+        json.dump({'run': mine}, open(os.path.join(root, 'run.json'), 'w'))
+    return ok
+
+
+def claim(root):
+    seen = json.load(open(os.path.join(root, 'run.json')))
+    if 'rev' not in seen:
+        raise Error('run "free" first')
+    mine = now()
+    return save_run(root, mine, {'run': mine, 'stage': 1, 'label': 'Starting', 'done': 0, 'total': 0, 'at': mine, 'end': False}, seen['rev'])
+
+
+def progress(root, stage, label, done=0, total=0, skipped=None, note=''):
+    """-> False when the work now belongs to another run."""
+    mine = json.load(open(os.path.join(root, 'run.json'))).get('run')
+    if not mine:
+        raise Error('run "claim" first')
+    d = {'run': mine, 'stage': 7 if stage == 'end' else int(stage), 'label': label, 'done': int(done), 'total': int(total),
+         'at': now(), 'end': stage == 'end'}
+    if stage == 'end':
+        d.update(skipped=int(skipped or 0), note=note)
+    for _ in range(3):
+        _, rev, there = get(RUN)
+        if there.get('run') != mine:
+            return False
+        if save_run(root, mine, d, rev):
+            return True
+    return False
+
+
 def main(a):
     if a[:1] == ['pull'] and len(a) > 2:
         root, vers, n = a[1], {}, 0
@@ -177,9 +245,9 @@ def main(a):
     elif a[:1] == ['heard'] and len(a) == 2:
         r = call('heard'); json.dump(r, open(a[1], 'w')); print('rows', len(r['values']))
     elif a[:1] == ['push'] and len(a) > 1:
-        vers, names, todo = {}, a[1:], []
+        vers, names, todo, pinned = {}, a[1:], [], False
         if names[0] == '--from':
-            vers = json.load(open(os.path.join(names[1], 'versions.json'))); names = names[2:]
+            vers = json.load(open(os.path.join(names[1], 'versions.json'))); names, pinned = names[2:], True
         for p in names:
             j = json.load(open(p, encoding='utf-8')); todo += j['ops'] if isinstance(j, dict) else j
         for e in todo:
@@ -187,12 +255,20 @@ def main(a):
             for k in ('ifVersion', 'if_version'):
                 if e.get(k) is not None and path in vers:
                     e[k] = vers[path]
+            if pinned and (e.get('op') or e.get('action') or 'set') == 'set' and e.get('ifVersion', e.get('if_version')) is None:
+                e['ifVersion'] = 0
         skipped = push(todo)
         print('written %d of %d' % (len(todo) - len(skipped), len(todo)) + (', changed meanwhile: ' + ' '.join(skipped) if skipped else ''))
     elif a[:1] == ['files'] and len(a) == 2:
         print('uploaded', files(a[1]), 'files')
     elif a[:1] == ['fire'] and len(a) in (2, 3):
         fire(*a[1:]); print('started')
+    elif a[:1] == ['free'] and len(a) == 2:
+        print('FREE' if free(a[1]) else 'BUSY')
+    elif a[:1] == ['claim'] and len(a) == 2:
+        print('CLAIMED' if claim(a[1]) else 'BUSY')
+    elif a[:1] == ['progress'] and (len(a) in (4, 6) if a[2:3] != ['end'] else len(a) == 8):
+        print('ok' if progress(*a[1:]) else 'LOST: another run has taken over')
     else:
         print(__doc__); return 2
     return 0
