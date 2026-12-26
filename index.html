@@ -207,7 +207,7 @@ addEventListener('unhandledrejection', e => bb('reject', (e.reason && (e.reason.
 addEventListener('pagehide', () => ls.set('pp-bb', BB));
 document.addEventListener('visibilitychange', () => { bb(document.hidden ? 'screen-off-or-away' : 'screen-on'); if (document.hidden) ls.set('pp-bb', BB); });
 addEventListener('offline', () => bb('offline')); addEventListener('online', () => bb('online'));
-bb('opened', 'v68');
+bb('opened', 'v69');
 
 // ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
 // The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
@@ -548,6 +548,9 @@ $('ask').onclick = function(){ const q = Q[i]; this.href = askURL(q, inSeg ? seg
 // there is one). It goes through the drop box like the finished episodes, as a row "em-{s: subject, b: text, k: when}"; the
 // small Google script on the drop box’s own account (kept with the project’s files, not here) turns each such row into an email to that account.
 // No address is kept here. Without signal the row waits in the outbox and goes out later.
+// The merged player and queue (its own site, PP_HEARD_URL) keeps finished marks away from the drop box and refuses long rows,
+// and a refused row would hold up every finished mark behind it. So there the button opens a mail draft, until that site
+// passes "em-" rows on to the drop box itself and says so with window.PP_MAIL = 1.
 function mailText(q, k){
   const g = q.sg && k != null && q.sg[k], sm = (sumOf(q) || []).filter(p => p[1] !== NOTEXT), own = u => new URL(u, location.href).href;
   const L = [q.t, q.s + (rel(q) ? ' · ' + rel(q) : '')];
@@ -565,6 +568,7 @@ let emT = null, emAt = 0;
 $('em').onclick = () => {
   const q = Q[i], b = $('em'), say = t => { b.textContent = t; clearTimeout(emT); emT = setTimeout(() => { b.textContent = '✉ Send to email'; }, 4000); };
   if (!q || Date.now() - emAt < 4000) return;   // a double tap sends one email
+  if (window.PP_HEARD_URL && !window.PP_MAIL) { emAt = Date.now(); location.href = 'mailto:?subject=' + encodeURIComponent(q.t) + '&body=' + encodeURIComponent(mailText(q, inSeg ? segK : null).replace(/\n/g, '\r\n')); return; }
   if (!loop()) { say('Tap ▶ Play all in your queue once, then try again'); return; }
   emAt = Date.now(); bb('email', q.id);
   outboxAdd('em-' + JSON.stringify({ s: q.t, b: mailText(q, inSeg ? segK : null), k: emAt }));
@@ -2057,7 +2061,7 @@ $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); 
     const b = $('bbr'), cfg = loop();
     if (!cfg) { b.textContent = 'Open the player from your queue once (▶ Play all); then a report can be sent.'; return; }
     bb('REPORT', now()); ls.set('pp-bb', BB);
-    const head = 'v68 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
+    const head = 'v69 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
     const N = 1500, MAX = 8, body = BB.map(e => { const d = new Date(e[0]); return z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + e[1] + (e[2] ? ' ' + e[2] : ''); }).join('\n');
     const txt = head + '\n' + body.slice(-(N * MAX - head.length - 1)), parts = Math.ceil(txt.length / N), stamp = Date.now().toString(36);
     for (let n = 0; n < parts; n++) outboxAdd('dx-' + stamp + '-' + (n + 1) + 'of' + parts + ' ' + txt.slice(n * N, (n + 1) * N));
