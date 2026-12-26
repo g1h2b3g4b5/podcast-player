@@ -40,7 +40,6 @@ button:active{filter:brightness(.85);transform:scale(.97)}
 .fn{width:100%;min-height:104px;padding:8px 14px;font-size:28px;line-height:1.15;background:var(--ok);color:var(--on);position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:4;box-shadow:0 0 0 8px var(--bg),0 6px 18px rgba(0,0,0,.28)}
 .sr{width:100%;min-height:56px;font-size:18px;color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac)}
 .sr:disabled{opacity:.6}
-.em{display:flex;align-items:center;justify-content:center;text-decoration:none;font-weight:700;border-radius:18px;background:var(--bt)}
 .st.err{color:#b23a24}
 .hint{text-align:center;color:var(--mu);font-size:13px;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 ol{list-style:none;margin:0 auto;padding:0 12px 28px;max-width:720px}
@@ -170,7 +169,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <button id="sr" class="sr" hidden>📝 Summarize instead · next episode</button>
   <button id="fr" class="sr" hidden>📖 Read in full instead · next</button>
   <button id="ps" class="sr" hidden>📝 Play the summary instead</button>
-  <a id="em" class="sr em" href="mailto:">✉ Send to email</a>
+  <button id="em" class="sr" type="button">✉ Send to email</button>
   <button id="slp" class="sr" type="button" aria-live="off">🌙 Sleep timer: off</button>
   <div id="cp" class="hint" hidden></div>
   <div id="dl" class="hint" hidden></div>
@@ -208,7 +207,7 @@ addEventListener('unhandledrejection', e => bb('reject', (e.reason && (e.reason.
 addEventListener('pagehide', () => ls.set('pp-bb', BB));
 document.addEventListener('visibilitychange', () => { bb(document.hidden ? 'screen-off-or-away' : 'screen-on'); if (document.hidden) ls.set('pp-bb', BB); });
 addEventListener('offline', () => bb('offline')); addEventListener('online', () => bb('online'));
-bb('opened', 'v67');
+bb('opened', 'v68');
 
 // ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
 // The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
@@ -545,9 +544,11 @@ function askURL(q, k){
   return 'https://claude.ai/new?q=' + encodeURIComponent(L.join('\n'));
 }
 $('ask').onclick = function(){ const q = Q[i]; this.href = askURL(q, inSeg ? segK : null); };
-// ---- Send to email (Ryan, Dec 26, 2026): opens the phone's mail app with what is playing already written up (title, show,
-// link, and the summary when there is one). Who it goes to is filled in there; nothing is sent from here.
-function mailURL(q, k){
+// ---- Send to email (Ryan, Dec 26, 2026): one tap emails what is playing to Ryan (title, show, link, and the summary when
+// there is one). It goes through the drop box like the finished episodes, as a row "em-{s: subject, b: text, k: when}"; the
+// small Google script on the drop box’s own account (kept with the project’s files, not here) turns each such row into an email to that account.
+// No address is kept here. Without signal the row waits in the outbox and goes out later.
+function mailText(q, k){
   const g = q.sg && k != null && q.sg[k], sm = (sumOf(q) || []).filter(p => p[1] !== NOTEXT), own = u => new URL(u, location.href).href;
   const L = [q.t, q.s + (rel(q) ? ' · ' + rel(q) : '')];
   if (g) L.push('Section ' + (k + 1) + ' of ' + q.sg.length + (g[3] ? ': ' + g[3] : '') + ' (starts at ' + f(g[0]) + ')');
@@ -556,11 +557,19 @@ function mailURL(q, k){
   // Recordings on this site are cleared out after a while, so their links say so (and are left out when there is a video).
   if (/^https?:/.test(q.a || '')) L.push('Listen: ' + q.a); else if (!q.v && (q.a || q.sa)) L.push('Listen (temporary link): ' + own(q.a || q.sa));
   let txt = (g ? sm.slice(g[2], k < q.sg.length - 1 ? q.sg[k + 1][2] : sm.length) : sm).map(p => p[1]).join('\n\n');
-  if (txt.length > 2500) txt = txt.slice(0, 2500).replace(/\s+\S*$/, '') + ' …';   // mail apps refuse very long links
+  if (txt.length > 2500) txt = txt.slice(0, 2500).replace(/\s+\S*$/, '') + ' …';
   if (txt) L.push('', 'Summary:', txt);
-  return 'mailto:?subject=' + encodeURIComponent(q.t) + '&body=' + encodeURIComponent(L.join('\r\n').replace(/\r?\n/g, '\r\n'));
+  return L.join('\n');
 }
-$('em').onclick = function(e){ const q = Q[i]; if (!q) { e.preventDefault(); return; } this.href = mailURL(q, inSeg ? segK : null); };
+let emT = null, emAt = 0;
+$('em').onclick = () => {
+  const q = Q[i], b = $('em'), say = t => { b.textContent = t; clearTimeout(emT); emT = setTimeout(() => { b.textContent = '✉ Send to email'; }, 4000); };
+  if (!q || Date.now() - emAt < 4000) return;   // a double tap sends one email
+  if (!loop()) { say('Tap ▶ Play all in your queue once, then try again'); return; }
+  emAt = Date.now(); bb('email', q.id);
+  outboxAdd('em-' + JSON.stringify({ s: q.t, b: mailText(q, inSeg ? segK : null), k: emAt }));
+  say(navigator.onLine ? '✓ On its way to your email' : '✓ Will be emailed when there is signal');
+};
 $('ct').onclick = async () => {
   const q = Q[i]; if (!q) return; let ok = false;
   try { await navigator.clipboard.writeText(q.t); ok = true; } catch (e) {}
@@ -2048,7 +2057,7 @@ $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); 
     const b = $('bbr'), cfg = loop();
     if (!cfg) { b.textContent = 'Open the player from your queue once (▶ Play all); then a report can be sent.'; return; }
     bb('REPORT', now()); ls.set('pp-bb', BB);
-    const head = 'v67 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
+    const head = 'v68 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
     const N = 1500, MAX = 8, body = BB.map(e => { const d = new Date(e[0]); return z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + e[1] + (e[2] ? ' ' + e[2] : ''); }).join('\n');
     const txt = head + '\n' + body.slice(-(N * MAX - head.length - 1)), parts = Math.ceil(txt.length / N), stamp = Date.now().toString(36);
     for (let n = 0; n < parts; n++) outboxAdd('dx-' + stamp + '-' + (n + 1) + 'of' + parts + ' ' + txt.slice(n * N, (n + 1) * N));
