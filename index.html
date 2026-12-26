@@ -54,6 +54,15 @@ ol{list-style:none;margin:0 auto;padding:0 12px 28px;max-width:720px}
 .pl .go{width:100%;min-height:56px;font-size:18px;color:var(--ac);box-shadow:inset 0 0 0 2px var(--ac);margin:0 0 10px}
 .pl ul{list-style:none;margin:0;padding:0 4px 12px}.pl ul li{display:block;cursor:default;padding:8px 0;border-bottom:1px solid var(--ln)}.pl ul li:last-child{border-bottom:0}
 .pl ul li small{display:block;color:var(--mu);font-size:13px}.pl ul li.h{opacity:.55}
+.nowl{max-width:720px;margin:0 auto 20px;padding:0 12px}.nowl ol{padding:0 0 8px}.nowl[data-look] ol{padding:0 8px 8px}
+.nowh{display:flex;align-items:center;gap:10px;margin:0;padding:11px 10px;font-size:17px}
+[data-look]{--sc:var(--sl)}
+@media(prefers-color-scheme:dark){[data-look]{--sc:var(--sd)}}
+.nowl[data-look]{padding:0;border-left:5px solid var(--sc)}@media(max-width:744px){.nowl[data-look]{margin-left:12px;margin-right:12px}}
+.pl details[data-look]{border-left:5px solid var(--sc)}.pl details[data-look]>:not(summary){margin-left:8px}.pl details[data-look]>.go{width:calc(100% - 8px)}
+.pl details[data-look]>summary{padding:11px 10px;gap:10px}
+.nowh,.pl details[data-look]>summary{background:color-mix(in srgb,var(--sc,transparent) 11%,var(--bt))}
+.sicon{flex:0 0 auto;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--sc);color:var(--on)}.sicon svg{width:19px;height:19px}
 .pl .none{color:var(--mu);font-size:14px;padding:0 4px 14px}
 li{padding:10px 0 10px 4px;border-bottom:1px solid var(--ln);cursor:pointer;display:flex;align-items:center;gap:8px}
 li .lt{flex:1;min-width:0}
@@ -168,7 +177,7 @@ li .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--ac);marg
   <div class="segl" id="segl" hidden></div>
   <div class="hint" id="hint">Scroll down for the episode list; use ↑ ↓ there to change the order. Below it is the rest of your Playlist, where you can switch sections. Tap ▶ Play all in your queue to load a fresh list.</div>
 </div>
-<ol id="list"></ol>
+<section id="now" class="nowl"><h2 id="nowh" class="nowh" hidden></h2><ol id="list"></ol></section>
 <section id="pl" class="pl" hidden></section>
 <audio id="au" preload="auto"></audio>
 <div id="picv" class="picv" hidden role="dialog" aria-label="Picture from the post"><img id="picvimg" alt="" referrerpolicy="no-referrer"><p id="picvalt"></p>
@@ -196,7 +205,7 @@ addEventListener('unhandledrejection', e => bb('reject', (e.reason && (e.reason.
 addEventListener('pagehide', () => ls.set('pp-bb', BB));
 document.addEventListener('visibilitychange', () => { bb(document.hidden ? 'screen-off-or-away' : 'screen-on'); if (document.hidden) ls.set('pp-bb', BB); });
 addEventListener('offline', () => bb('offline')); addEventListener('online', () => bb('online'));
-bb('opened', 'v64');
+bb('opened', 'v65');
 
 // ---- Tweet pictures (Dec 18, 2026, Ryan: show the pictures of the tweet while its summary plays) ----
 // The tweet run lists each post's pictures in a/bf-<id>.json as im: [[first paragraph, end paragraph, [[link, kind,
@@ -292,9 +301,18 @@ $('picv').onclick = e => { if (e.target === $('picv') || e.target === $('picvimg
 $('picvimg').onerror = () => { picvList.splice(picvK, 1); picvK = Math.min(picvK, picvList.length - 1); picvDraw(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('picv').hidden) picClose(); });
 window.addEventListener('online', () => { picPost = null; picVisKey = null; try { picAhead(); showPics(); } catch (e) {} });
+// ---- Back button (Ryan, Dec 25, 2026: "I don't want any of my apps to exit just because I hit the back button on my phone").
+// A few spare history steps are kept under the page, so Back uses one up instead of closing the player. Chrome skips steps
+// added without a touch, so they are topped up on every tap, and there are several, for Back pressed repeatedly. Back
+// closes a full-screen picture if one is open; otherwise it goes to the controls at the top. Playback is never touched.
+const GUARDS = 12;
+function guardUp(){ try { let n = (history.state && history.state.g) || 0; while (n < GUARDS) history.pushState({ g: ++n }, ''); } catch (e) {} }
+try { history.scrollRestoration = 'manual'; } catch (e) {}
+for (const ev of ['pointerup', 'click', 'keydown']) window.addEventListener(ev, guardUp, true);
+window.addEventListener('popstate', () => { if (!((history.state && history.state.g) > 0)) guardUp(); if (!$('picv').hidden) picClose(); else window.scrollTo(0, 0); });
 let hashOrderAt = 0;
 const unb64 = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-const toItems = arr => arr.map(x => ({ id: x[0], t: x[1], s: x[2], a: x[3], d: x[4] || 0, p: x[5] || '', v: x[6] || '', sm: Array.isArray(x[7]) && x[7].length ? x[7] : null, sa: Array.isArray(x[8]) ? x[8][0] || '' : '', ss: Array.isArray(x[8]) && Array.isArray(x[8][1]) ? x[8][1] : null,
+const toItems = arr => arr.map(x => ({ id: x[0], t: x[1], s: x[2], a: x[3], d: x[4] || 0, p: x[5] || '', v: x[6] || '', sm: Array.isArray(x[7]) && x[7].length ? x[7] : x[7] === 1 && Array.isArray(x[8]) && x[8][0] ? [[0, 'The text of this summary has not loaded; the recording plays as usual.']] : null, sa: Array.isArray(x[8]) ? x[8][0] || '' : '', ss: Array.isArray(x[8]) && Array.isArray(x[8][1]) ? x[8][1] : null,
   // Segmented episode: sg = [[startSecs, endSecs, firstSummaryParagraph, title], ...], gd = what each segment starts as
   // ('o' original, 's' summary), gf = 1 when the first segment always starts as the original.
   sg: Array.isArray(x[9]) && Array.isArray(x[9][0]) && x[9][0].length ? x[9][0] : null, gd: Array.isArray(x[9]) && x[9][1] === 's' ? 's' : 'o', gf: Array.isArray(x[9]) && x[9][2] ? 1 : 0,
@@ -357,7 +375,16 @@ if (Q) {
   ls.set('pp-queue', Q); history.replaceState(null, '', location.pathname);
 }
 else Q = ls.get('pp-queue', []);
-let brate = +ls.get('pp-brate', 1) || 1, pastEnd = 0, rate = +ls.get('pp-rate', 1) || 1, H = new Set(ls.get('pp-heard', [])), i = 0, startAt = 0, lastSave = 0, lastGood = 0, tries = 0, wantPlay = false, retryTimer = null;
+// ---- A speed for each category (Ryan, Dec 23, 2026: "remember what speed I had each CATEGORY set to, so that when I return
+// to a category I don't have to change it again"). SPD[section key] = { r: episode speed, v: recorded-voice speed }; the
+// audiobook keeps its own (brate). A category whose speed was never set starts at SPD._, the speeds used before this.
+const SPD = ls.get('pp-spd', null) || { _: { r: +ls.get('pp-rate', 1) || 1, v: +ls.get('pp-vrate', 0.9) || 0.9 } };
+ls.set('pp-spd', SPD);
+const catKey = () => (PL && PL.cur) || (Q[0] && /^fp-/.test(Q[0].id || '') ? 'fpod' : isBook(Q[0]) ? 'book' : 'podcasts');
+const spdOf = key => Object.assign({}, SPD._, SPD[key]);
+function spdLoad(){ const x = spdOf(catKey()); rate = x.r; vrate = x.v; lfPL = null; }   // called whenever the list becomes another section's
+function spdSave(k, v){ const c = catKey(); SPD[c] = Object.assign({}, SPD[c], { [k]: v }); ls.set('pp-spd', SPD); }
+let brate = +ls.get('pp-brate', 1) || 1, pastEnd = 0, rate = 1, H = new Set(ls.get('pp-heard', [])), i = 0, startAt = 0, lastSave = 0, lastGood = 0, tries = 0, wantPlay = false, retryTimer = null;
 // Every episode remembers its own place, so skipping around never loses where you were in any of them.
 let P = ls.get('pp-posmap', {});
 const SG = ls.get('pp-seg', {});   // id -> { k: segment playing, m: {seg: 'o'|'s'}, o: {seg: place in original}, s: {seg: place in summary} }
@@ -451,11 +478,11 @@ function mark(){
   try { leftShow(); } catch (e) {}
   if (typeof keepSoon === 'function') try { keepSoon(); dlShow(); } catch (e) {}
 }
-function setRate(r){ rate = r; au.playbackRate = r; ls.set('pp-rate', r); mark(); }
+function setRate(r){ rate = r; au.playbackRate = r; spdSave('r', r); mark(); }
 function setBRate(r){ brate = r; au.playbackRate = r; ls.set('pp-brate', r); mark(); }
 // Summaries have their own reading speed (0.5x to 2x). A change picks up from the last word spoken, not the paragraph start.
-let vrate = +ls.get('pp-vrate', 0.9) || 0.9, sumChar = 0, sawBoundary = false, spokeAt = 0, spokeFrom = 0;
-function setVRate(r){ vrate = Math.round(Math.max(0.5, Math.min(2, r)) * 10) / 10; ls.set('pp-vrate', vrate); if (inSA || segS()) au.playbackRate = vrate; mark(); if (inSum && speaking) { notePlace(); speakPara(sumK, sumChar); } }
+let vrate = SPD._.v, sumChar = 0, sawBoundary = false, spokeAt = 0, spokeFrom = 0;
+function setVRate(r){ vrate = Math.round(Math.max(0.5, Math.min(2, r)) * 10) / 10; spdSave('v', vrate); if (inSA || segS()) au.playbackRate = vrate; mark(); if (inSum && speaking) { notePlace(); speakPara(sumK, sumChar); } }
 const sk = n => { if (toLocal()) { startAt = Math.max(0, startAt + n); showAt(startAt); return; } const d = au.duration || 1e9, t = Math.max(0, Math.min(d - 1, au.currentTime + n)); au.currentTime = t; showAt(t); };
 // A jump to a place (the slider, the lock screen): on the saved copy when there is one.
 const seekTo = t => { if (toLocal()) startAt = Math.max(0, t); else au.currentTime = t; showAt(t); };
@@ -533,6 +560,7 @@ function recover(){
 let pausedAt = 0, kickTimer = null;
 function playNow(){
   if (!Q.length) return; wantPlay = true; showPlaying(true); if (au.paused) pressed(); warm();
+  if (waitId || (!inSA && !inSum && saWait(Q[i]))) { loadWait(i, true, 1); return; }   // no recording yet: try again now
   if (fxWait) { $('play').textContent = '❚❚'; fxShow(); return; }   // starts by itself once the episode is lined up
   if (toLocal()) { kick(); return; }   // a copy saved on the phone since this started streaming: play from it
   // After a long pause Android may have frozen the page or the stream link may be stale, so reload at the saved spot.
@@ -550,7 +578,7 @@ function kick(){
     if (wantPlay && (au.paused || au.readyState < 3)) { recover(); }
   }, 6000);
 }
-$('play').onclick = () => { if (!Q.length) return; if (fxWait) { wantPlay = !wantPlay; $('play').textContent = wantPlay ? '❚❚' : '▶'; fxShow(); return; } if (inSum) { speaking ? pauseSum() : resumeSum(); return; } au.paused ? playNow() : (wantPlay = false, showPlaying(false), au.pause()); };
+$('play').onclick = () => { if (!Q.length) return; if (waitId && wantPlay) { wantPlay = false; showPlaying(false); return; } if (fxWait) { wantPlay = !wantPlay; $('play').textContent = wantPlay ? '❚❚' : '▶'; fxShow(); return; } if (inSum) { speaking ? pauseSum() : resumeSum(); return; } au.paused ? playNow() : (wantPlay = false, showPlaying(false), au.pause()); };
 function finishNext(){
   const q = Q[i]; if (!q) return;
   if (q.id && !H.has(q.id)) { H.add(q.id); ls.set('pp-heard', [...H].slice(-400)); if (!WO.has(q.id)) outboxAdd(q.id); fxPrune(); }
@@ -573,7 +601,7 @@ $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.valu
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
 au.onplay = () => { if (chiming) { au.playbackRate = 1; return; } au.playbackRate = curRate(); $('play').textContent = '❚❚'; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} };
 au.onplaying = () => { pressDone(); fxAhead(); saAhead(); keepSoon(); dlShow(); clearTimeout(kickTimer); pausedAt = 0; if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {} tries = 0; $('st').classList.remove('err'); if ($('st').textContent === 'Reconnecting…') mark(); };
-au.onpause = () => { if (chiming) return; $('play').textContent = fxWait && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
+au.onpause = () => { if (chiming) return; $('play').textContent = (fxWait || waitId) && wantPlay ? '❚❚' : '▶'; pausedAt = Date.now(); if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'paused'; } catch (e) {} if (!au.error) savePos(); setTimeout(() => { if (au.paused && !wantPlay) toLocal(); }, 300); };
 // Moving on at the end: 'ended' is the normal signal, but streams with inserted ads often break off
 // in the last moments (an error or a stall instead of 'ended'), so those count as the end too.
 let advancing = false, lastT = -1, stuckSince = 0;
@@ -648,7 +676,7 @@ function sleepSet(mode){ slpMode = mode; slpAt = typeof mode === 'number' && mod
 function sleepCheck(){ if (!slpAt) return; if (Date.now() >= slpAt) sleepFire(); else sleepShow(); }
 function sleepPause(){
   wantPlay = false;
-  if (fxWait) { $('play').textContent = '▶'; return; }
+  if (fxWait || waitId) { $('play').textContent = '▶'; return; }
   if (inSum) { if (speaking) pauseSum(); return; }
   if (!au.paused) { showPlaying(false); au.pause(); }
 }
@@ -771,23 +799,33 @@ function sumItem(q){ try { return !!(q && sumOf(q) && !q.sg && (!q.a || (!epMode
 function saWait(q){ try { return !!(q && q.id && !H.has(q.id) && sumItem(q) && !(q.sa && SAB && SAB[q.sa] && !saBad.has(q.sa))); } catch (e) { return false; } }
 function nextIdx(from){ for (let k = from + 1; k < Q.length; k++) if (!saWait(Q[k])) return k; return from + 1 < Q.length ? from + 1 : -1; }
 function prevIdx(from){ for (let k = from - 1; k >= 0; k--) if (!saWait(Q[k])) return k; return -1; }
+// One recording from the site. Gives up after 20 seconds with nothing arriving (a dead signal used to leave it hanging).
+const saGone = new Set();   // recordings the site says do not exist
+async function saFetch(url){
+  const ctl = new AbortController(); let last = Date.now();
+  const watch = setInterval(() => { if (Date.now() - last > 20000) ctl.abort(); }, 2000);
+  try {
+    const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    if (r.status === 404 || r.status === 410) saGone.add(url);
+    if (!r.ok || !r.body) return null;
+    const type = r.headers.get('content-type') || 'audio/mpeg', len = +r.headers.get('content-length') || 0;
+    const b = await new Response(r.body.pipeThrough(new TransformStream({ transform(ch, c){ last = Date.now(); c.enqueue(ch); } })), { headers: { 'content-type': type } }).blob();
+    return b.size > 1000 && !(len && b.size < len) ? b : null;
+  } finally { clearInterval(watch); }
+}
 function saGet(url){
   if (!url || SAB[url]) return Promise.resolve();
   if (saJob[url]) return saJob[url];
   return saJob[url] = (async () => {
-    let b = null;
-    try {
-      const c = await caches.open(SAC), hit = await c.match(url);
-      if (hit) b = await hit.blob();
-      if (!(b && b.size > 1000)) {
-        b = null; if (hit) await c.delete(url);
-        if (!navigator.onLine) return;
-        const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) return;
-        await c.put(url, r); const h2 = await c.match(url); b = h2 && await h2.blob();
-      }
-    } catch (e) { try { if (!b && navigator.onLine) { const r = await fetch(url); b = r.ok ? await r.blob() : null; } } catch (e2) {} }
-    if (b && b.size > 1000) { SAB[url] = URL.createObjectURL(b); saBad.delete(url); }
-  })().catch(() => {}).finally(() => { delete saJob[url]; });
+    let b = null, c = null;
+    try { c = await caches.open(SAC); const hit = await c.match(url); if (hit) { b = await hit.blob(); if (!(b.size > 1000)) { b = null; await c.delete(url); } } } catch (e) {}
+    if (!b) {
+      if (!navigator.onLine) return;
+      b = await saFetch(url); if (!b) return;
+      try { await c.put(url, new Response(b, { headers: { 'content-type': b.type } })); const h2 = await c.match(url), d = h2 && await h2.blob(); if (d && d.size === b.size) b = d; } catch (e) {}   // no room to save: it plays from memory
+    }
+    SAB[url] = URL.createObjectURL(b); saBad.delete(url); saGone.delete(url);
+  })().catch(e => bb('rec-failed', url.slice(0, 40) + ' ' + ((e && e.message) || ''))).finally(() => { delete saJob[url]; });
 }
 function saDrop(q){
   const u = q && q.sa; if (!u) return;
@@ -795,25 +833,44 @@ function saDrop(q){
   if (b && au.getAttribute('src') !== b) try { URL.revokeObjectURL(b); } catch (e) {}
   try { caches.open(SAC).then(c => c.delete(u)).catch(() => {}); } catch (e) {}
 }
-// The one playing was a summary still downloading: wait for its recording here, then play it; if it cannot be saved,
-// pass over it to the next one ready.
-function loadWait(k, go){
-  const q = Q[k], my = q.id; waitId = my; wantPlay = !!go;
-  try { au.pause(); au.removeAttribute('src'); } catch (e) {}
-  $('drive').classList.add('sum'); $('sumbox').hidden = true; labels(true);
-  $('t').textContent = q.t; $('s').textContent = 'Summary · ' + sub(q, k); mark();
-  $('st').textContent = 'Saving this summary’s recording to the phone…';
+// The one playing was a summary still downloading: wait for its recording here, then play it.
+// Dec 26, 2026 (Ryan: it "still stops at the end of playing the podcast section instead of automatically starting YouTube
+// video summaries"): when the recording could not be fetched at that moment (weak signal), the player gave up and stayed
+// stopped, or waited for good on a download that never answered. Now it keeps the page awake and tries again, for up to
+// about 10 minutes, playing whichever summary of the list is ready first. One that does not exist is passed over.
+let waitT = null;
+function loadWait(k, go, n){
+  const q = Q[k], my = q.id; n = n || 0; waitId = my; wantPlay = !!go; clearTimeout(waitT);
+  if (!n) {
+    try { au.pause(); au.removeAttribute('src'); } catch (e) {}
+    $('drive').classList.add('sum'); $('sumbox').hidden = true; labels(true);
+    $('t').textContent = q.t; $('s').textContent = 'Summary · ' + sub(q, k); mark();
+  }
+  if (go) { showPlaying(true); holdOn(); }
+  $('st').textContent = n ? 'Waiting for signal to get this summary’s recording…' : 'Saving this summary’s recording to the phone…';
   const pr = q.sa && !saBad.has(q.sa) && navigator.onLine ? saGet(q.sa) : Promise.resolve();
   pr.then(() => {
     if (waitId !== my || Q[i] !== q) return;
-    waitId = null;
-    if (q.sa && SAB[q.sa] && !saBad.has(q.sa)) { load(i, go); return; }
-    mark();
-    if (!go) { $('st').textContent = 'This summary’s recording is not on the phone yet. It will show up once it is saved.'; return; }
-    const j = nextIdx(i);
-    if (j >= 0 && j !== i) { load(j, true); au.play().catch(() => {}); return; }
-    if (!nextSection()) { wantPlay = false; $('st').textContent = 'The next summaries are still saving to the phone.'; }
+    if (q.sa && SAB[q.sa] && !saBad.has(q.sa)) { waitId = null; load(i, wantPlay); return; }
+    if (!wantPlay) { waitId = null; mark(); showPlaying(false); $('st').textContent = 'This summary’s recording is not on the phone yet. It will show up once it is saved.'; return; }
+    const j = nextIdx(i), gone = !q.sa || saGone.has(q.sa) || saBad.has(q.sa);
+    if (j >= 0 && (gone || !saWait(Q[j]))) { waitId = null; load(j, true); return; }
+    if (gone && nextSection()) { waitId = null; return; }
+    if (gone || n >= 60) { waitId = null; wantPlay = false; showPlaying(false); $('st').textContent = 'The next summaries are still saving to the phone.'; return; }
+    bb('waiting', my + ' try' + (n + 1));
+    $('st').textContent = 'Waiting for signal to get this summary’s recording…'; holdOn();
+    waitT = setTimeout(() => { if (waitId === my && Q[i] === q) loadWait(i, wantPlay, n + 1); }, Math.min(10000, 2000 * (n + 1)));
   });
+}
+addEventListener('online', () => { const q = Q[i]; if (waitId && q && q.id === waitId) loadWait(i, wantPlay, 1); });
+// The recordings the next section of the Playlist starts with, so moving on to it needs no download at that moment.
+function saNext(){
+  const out = [], S = PL && Array.isArray(PL.secs) ? PL.secs : [], k = S.findIndex(x => x[0] === PL.cur); if (k < 0) return out;
+  for (let m = 1; m < S.length && out.length < 8; m++) {
+    const sec = S[(k + m) % S.length]; if (!(sec[2] === 1 || sec[2] === true) || !Array.isArray(sec[3])) continue;
+    for (const r of sec[3]) if (Array.isArray(r) && !H.has(r[0]) && Array.isArray(r[8]) && r[8][0] && r[11] !== 'f' && out.length < 8) out.push(r[8][0]);
+  }
+  return out;
 }
 async function saAll(){
   if (saAllBusy) { saAgain = true; return; }
@@ -823,6 +880,7 @@ async function saAll(){
       saAgain = false;
       const want = [];
       for (let m = 0; m < Q.length; m++) { const q = Q[(Math.max(0, i) + m) % Q.length]; if (q && q.sa && !H.has(q.id) && (sumItem(q) || isSeg(q)) && !SAB[q.sa] && !saBad.has(q.sa) && !want.includes(q.sa)) want.push(q.sa); }
+      for (const u of saNext()) if (!SAB[u] && !saBad.has(u) && !want.includes(u)) want.push(u);
       if (!navigator.onLine && !want.length) break;
       let n = 0;
       const one = async () => { while (n < want.length) { const u = want[n++]; await saGet(u); if (SAB[u]) { mark(); const c = Q[i]; if (c && c.sa === u && au.paused && !wantPlay && !inSA && !inSum && !waitId && sumItem(c)) load(i, false); } } };
@@ -841,7 +899,7 @@ async function saPrune(){
   try { const c = await caches.open(SAC); for (const r of await c.keys()) { const u = r.url.slice(r.url.indexOf('/a/') + 1); if (!keep.has(u) && u !== cur) await c.delete(r); } } catch (e) {}
 }
 addEventListener('online', () => { saBad.clear(); saAll(); });
-setInterval(() => { if (!document.hidden) saAll(); }, 60000);
+setInterval(() => { if (!document.hidden || wantPlay) saAll(); }, 60000);   // with the screen off too, while something plays
 function saAhead(){ let n = 0; for (let k = i; k < Q.length && n < 5; k++) { const q = Q[k]; if (q && q.sa && !(q.id && H.has(q.id)) && (useSA(q) || isSeg(q))) { saGet(q.sa); try { imGet(q); } catch (e) {} n++; } } picAhead(); }   // segment summaries too (Dec 14 2026)
 const paraAt = (q, t) => { const ss = (q && q.ss) || []; let k = 0; while (k < ss.length - 1 && t + 0.3 >= ss[k + 1]) k++; return k; };
 function loadSA(q, go, t){
@@ -1577,7 +1635,7 @@ function segStart(go){
 function segDone(){
   const q = Q[i], go = wantPlay || !au.paused;
   if (segK < q.sg.length - 1) { segK++; segStart(go); }
-  else { const st = segSt(q); st.k = 0; st.o = {}; st.s = {}; saveSeg(); advance(); }
+  else { const st = segSt(q); st.k = 0; st.o = {}; st.s = {}; saveSeg(); if (segSpan() < 8) heardSec = Math.max(heardSec, 3); advance(); }   // a last section of a few seconds counts as played
 }
 function segTick(){
   const q = Q[i]; if (!q || !q.sg || au.seeking || startAt) return;
@@ -1699,7 +1757,39 @@ function renderList(){
 const QUEUE_URL = 'https://claude.ai/artifact/1Qds5TKY8wpgDiEpPQ9rvY';
 const plNowTxt = () => $('play').textContent === '❚❚' ? 'Playing now' : 'Paused';
 new MutationObserver(() => { const n = document.querySelector('#pl summary i.now'); if (n) { const t = plNowTxt(); if (n.textContent !== t) n.textContent = t; } }).observe($('play'), { childList: true, characterData: true, subtree: true });
+// ---- Section icons and colors (Ryan, Dec 24, 2026). Key -> [color on light, color on dark, icon (24x24 line drawing)].
+// The same list as SEC_LOOK in the Listening Queue: keep the two alike.
+const SEC_LOOK = {
+  dsum: ['#c0341d', '#ff8b73', '<path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2h-1"/><path d="M7.5 9h6M7.5 12.5h6M7.5 16h4"/>'],
+  podcasts: ['#7a3fc4', '#c3a0ff', '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>'],
+  wl: ['#b85400', '#ffa552', '<rect x="3" y="4" width="18" height="11" rx="2"/><path d="M10.5 7v5l4-2.5z" fill="currentColor"/><path d="M4 18.5h16M4 21.5h9"/>'],
+  art: ['#1f5fbf', '#7db4ff', '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11.5h6M9 14.5h6M9 17.5h4"/>'],
+  tw: ['#00798a', '#4fd0e0', '<path d="M4 5h16v11h-8.5L7 20v-4H4z"/><path d="M8 9h8M8 12h5"/>'],
+  wf: ['#c21f5b', '#ff8bb0', '<rect x="3" y="5" width="18" height="14" rx="3.5"/><path d="M10 9v6l5-3z" fill="currentColor"/>'],
+  fc: ['#5c7300', '#bfd64a', '<rect x="3" y="8" width="13" height="12" rx="2"/><path d="M7 8V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3"/>'],
+  talks: ['#4447c9', '#a5a8ff', '<path d="M12 2.5v6M9.8 4.5h4.4M12 8.5l6 4.5v8H6v-8z"/><path d="M10 21v-4h4v4"/>'],
+  book: ['#7d5232', '#d9ab84', '<path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.5v14"/>'],
+  focus: ['#157a45', '#5fd397', '<path d="M9 17.5V5l11-2v12.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>'],
+  fwl: ['#a62aa8', '#ee93f0', '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>'],
+  fpod: ['#8a6500', '#f2c94c', '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.5" height="6" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="6" rx="1.5"/>']
+};
+SEC_LOOK.talkl = SEC_LOOK.talks;
+function secLook(el, key, before){   // colors el and puts the section's icon in front of `before`
+  const k = SEC_LOOK[key]; if (!k) return;
+  el.dataset.look = key; el.style.setProperty('--sl', k[0]); el.style.setProperty('--sd', k[1]);
+  if (!before) return;
+  const ic = document.createElement('span'); ic.className = 'sicon'; ic.setAttribute('aria-hidden', 'true');
+  ic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + k[2] + '</svg>';
+  before.before(ic);
+}
+// The list being played is a section too: its icon, color and name head it.
+function listLook(){
+  const w = $('now'), h = $('nowh'), key = catKey(), sec = PL && Array.isArray(PL.secs) && PL.secs.find(x => x[0] === key);
+  delete w.dataset.look; h.innerHTML = ''; h.hidden = !(Q.length && sec); if (h.hidden) return;
+  const b = document.createElement('b'); b.textContent = sec[1]; h.appendChild(b); secLook(w, key, b);
+}
 function renderPL(){
+  listLook();
   const box = $('pl');
   box.hidden = false; box.innerHTML = '';
   // Refresh (Ryan, Dec 20, 2026): the player can't read the queue's own storage, so this opens the Listening Queue at
@@ -1730,7 +1820,7 @@ function renderPL(){
     let tl = ''; try { const r = can && !cur && left ? lfSec(sec) : null; if (r && r[0] + r[1] >= 30) tl = ' · ' + lfHM(r[0] + r[1]) + (r[2] ? '+' : ''); } catch (e) {}
     const extra = key === 'focus' ? studyRows.length : 0;
     const c = document.createElement('i'); c.textContent = cur ? plNowTxt() : String((can ? left : rows.length) + extra) + tl; if (cur) c.className = 'now';
-    sm.append(b, c); dt.appendChild(sm);
+    sm.append(b, c); dt.appendChild(sm); secLook(dt, key, b);
     if (cur) { const p = document.createElement('div'); p.className = 'none'; p.textContent = key === 'focus' ? 'The focus beat is the list above.' : 'This is the list above.'; dt.appendChild(p); }
     else if (!rows.length) { const p = document.createElement('div'); p.className = 'none'; p.textContent = 'Nothing here.'; dt.appendChild(p); }
     else {
@@ -1769,7 +1859,7 @@ function hydrate(sec){
   const rows = sec[3].filter(slimRow); if (!rows.length) return Promise.resolve();
   let n = 0;
   const one = async () => { while (n < rows.length) { const r = rows[n++]; try {
-    const res = await fetch('a/' + encodeURIComponent(r[0]) + '.json'); if (!res.ok) continue;
+    const res = await fetch('a/' + encodeURIComponent(r[0]) + '.json', { signal: AbortSignal.timeout(15000) }); if (!res.ok) continue;
     const j = await res.json(); if (j && Array.isArray(j.sm) && j.sm.length) r[7] = j.sm; } catch (e) {} } };
   return hydJob[sec[0]] = Promise.all([one(), one(), one(), one()]).then(() => { ls.set('pp-pl', PL); }).finally(() => { delete hydJob[sec[0]]; });
 }
@@ -1794,7 +1884,7 @@ function nextSection(){
     if (!sec[3].some(r => !(r[0] && H.has(r[0])))) continue;   // all heard
     if (sec[3].some(slimRow) && !hydTried.has(sec[0])) {
       // Summary text not here yet (the background fetch has not finished or failed): get it, then come back.
-      hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…'; holdOn();
+      hydTried.add(sec[0]); $('st').textContent = 'Loading ' + sec[1] + '…'; holdOn(); try { if (!au.paused) au.pause(); } catch (e) {}   // (a sectioned episode can end before its file does)
       hydrate(sec).then(() => { if (!nextSection()) { wantPlay = false; au.pause(); $('st').textContent = doneMsg(); } });
       return true;
     }
@@ -1805,7 +1895,7 @@ function nextSection(){
     if (cs && Array.isArray(cs[3])) { const pos = new Map(Q.map((q, m) => [q.id, m])); cs[3].sort((a, b) => (pos.has(a[0]) ? pos.get(a[0]) : 1e9) - (pos.has(b[0]) ? pos.get(b[0]) : 1e9)); }
     items.forEach(q => { if (q.sg0) { q.sg = q.sg0; delete q.sg0; } });
     ls.set('pp-back', { key: PL.cur, id: Q[i] && Q[i].id });
-    Q = items; PL.cur = sec[0];
+    Q = items; PL.cur = sec[0]; spdLoad();
     ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
     renderList(); renderPL();
     chimeThen(Q[f], () => { load(f, true, Math.max(resumeAt(Q[f]), (BK && BK.id === Q[f].id && !H.has(BK.id) && BK.t) || 0)); window.scrollTo(0, 0); $('st').textContent = 'Now playing ' + sec[1] + '.'; });
@@ -1831,9 +1921,8 @@ async function switchTo(key, at){
   const ai = at ? items.findIndex(q => q.id === at) : -1;
   const k = ai >= 0 ? ai : bookStart(items, items.findIndex(q => !(q.id && H.has(q.id)))), f = k >= 0 ? k : 0;
   ls.set('pp-back', ai >= 0 ? null : { key: PL.cur, id: Q[i] && Q[i].id });
-  Q = items; PL.cur = key;
+  Q = items; PL.cur = key; spdLoad();
   ls.set('pp-pl', PL); ls.set('pp-queue', Q); ls.set('pp-order', { ids: Q.map(q => q.id), at: Date.now() });
-  try { lfPL = null; } catch (e) {}
   renderList(); renderPL();
   load(f, true, resumeAt(Q[f])); window.scrollTo(0, 0);
   $('st').textContent = 'Now playing ' + ns[1] + '.';
@@ -1896,27 +1985,29 @@ function lfSec(sec){   // what is left in one Playlist section; null for a secti
   }
   return v;
 }
+// Dec 25, 2026 (Ryan): the number counts only the audio before the Fun Watch List and Fun Podcasts.
+const FUN = new Set(['fwl', 'fpod']);
 function lfOther(){   // the Playlist's other audio sections together, worked out at most once a minute
   if (lfPL && Date.now() - lfPL.at < 60000 && lfPL.h === H.size) return lfPL.v;
   let v = null;
   if (PL && Array.isArray(PL.secs)) for (const sec of PL.secs) {
-    if (!Array.isArray(sec) || sec[0] === PL.cur || sec[0] === 'book' || sec[0] === 'focus') continue;   // the audiobook and focus beat are not Playlist time
+    if (!Array.isArray(sec) || sec[0] === PL.cur || sec[0] === 'book' || sec[0] === 'focus' || FUN.has(sec[0])) continue;   // the audiobook and focus beat are not Playlist time
     let r = null; try { r = lfSec(sec); } catch (e) {}
-    if (r) { v = v || [0, 0, 0]; v[0] += r[0]; v[1] += r[1]; if (r[2]) v[2] = 1; }
+    if (r) { const x = spdOf(sec[0]); v = v || [0, 0, 0, 0]; v[0] += r[0]; v[1] += r[1]; if (r[2]) v[2] = 1; v[3] += r[0] / x.r + r[1] / x.v; }   // [3]: at that section's own speeds
   }
   lfPL = { at: Date.now(), h: H.size, v }; return v;
 }
 // Dec 16, 2026, later (Ryan: two lines with four numbers was too much): one number. By default it is everything left in
 // the whole Playlist at your speeds; the readout is a menu, so one of the other three can be picked (kept on this phone).
-const LF_KINDS = [['pf', 'whole Playlist, your speeds'], ['pr', 'whole Playlist, normal speed'], ['lf', 'this list, your speeds'], ['lr', 'this list, normal speed']];
+const LF_KINDS = [['pf', 'before the fun lists, your speeds'], ['pr', 'before the fun lists, normal speed'], ['lf', 'this list, your speeds'], ['lr', 'this list, normal speed']];
 let lfKind = ls.get('pp-lfkind', 'pf'); if (!LF_KINDS.some(k => k[0] === lfKind)) lfKind = 'pf';
 function leftShow(){
   lfAt = Date.now(); const el = $('lf'); if (!el) return;
   if (!Q.length) { if (el.options.length) el.innerHTML = ''; return; }
   const v = [0, 0, 0]; Q.forEach((q, k) => { const x = lfOf(q, k === i); v[0] += x[0]; v[1] += x[1]; if (x[2]) v[2] = 1; });
-  const er = rate || 1, vr = vrate || 1, o = lfOther() || [0, 0, 0];
-  const val = { lr: v[0] + v[1], lf: v[0] / er + v[1] / vr, pr: v[0] + v[1] + o[0] + o[1], pf: (v[0] + o[0]) / er + (v[1] + o[1]) / vr };
-  const plus = { lr: v[2], lf: v[2], pr: v[2] || o[2], pf: v[2] || o[2] };
+  const er = (isBook(Q[i]) ? brate : rate) || 1, vr = vrate || 1, o = lfOther() || [0, 0, 0, 0], m = FUN.has(catKey()) ? [0, 0, 0] : v;
+  const val = { lr: v[0] + v[1], lf: v[0] / er + v[1] / vr, pr: m[0] + m[1] + o[0] + o[1], pf: m[0] / er + m[1] / vr + o[3] };
+  const plus = { lr: v[2], lf: v[2], pr: m[2] || o[2], pf: m[2] || o[2] };
   if (el.options.length !== LF_KINDS.length) { el.innerHTML = ''; LF_KINDS.forEach(([k]) => { const op = document.createElement('option'); op.value = k; el.appendChild(op); }); el.value = lfKind; }
   LF_KINDS.forEach(([k, name], n) => { const t = (val[k] < 30 && !plus[k] ? 'Nothing left' : lfHM(val[k]) + (plus[k] ? '+' : '') + ' left') + ' · ' + name; if (el.options[n].textContent !== t) el.options[n].textContent = t; });
   if (el.value !== lfKind && document.activeElement !== el) el.value = lfKind;
@@ -1937,7 +2028,7 @@ $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); 
     const b = $('bbr'), cfg = loop();
     if (!cfg) { b.textContent = 'Open the player from your queue once (▶ Play all); then a report can be sent.'; return; }
     bb('REPORT', now()); ls.set('pp-bb', BB);
-    const head = 'v64 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
+    const head = 'v65 ' + new Date().toString().slice(0, 33) + ' list' + Q.length + ' unsent' + ls.get('pp-outbox', []).length + ' fast' + (fastOn ? 1 : 0) + ' resume' + (resOn ? 1 : 0) + ' sleep' + slpMode + ' ' + navigator.userAgent.replace(/[^\w .\/;()-]/g, '').slice(0, 110);
     const N = 1500, MAX = 8, body = BB.map(e => { const d = new Date(e[0]); return z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + e[1] + (e[2] ? ' ' + e[2] : ''); }).join('\n');
     const txt = head + '\n' + body.slice(-(N * MAX - head.length - 1)), parts = Math.ceil(txt.length / N), stamp = Date.now().toString(36);
     for (let n = 0; n < parts; n++) outboxAdd('dx-' + stamp + '-' + (n + 1) + 'of' + parts + ' ' + txt.slice(n * N, (n + 1) * N));
@@ -1945,7 +2036,7 @@ $('lf').onchange = () => { lfKind = $('lf').value; ls.set('pp-lfkind', lfKind); 
     setTimeout(() => { b.textContent = '⚑ Something went wrong · send a report'; }, 15000);
   };
 }
-renderList(); renderPL(); hydrateAll();
+spdLoad(); renderList(); renderPL(); hydrateAll();
 if (Q.length) load(i, false, startAt);
 else $('s').textContent = 'Open your Listening Queue and tap ▶ Play all to load your podcasts here.';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
