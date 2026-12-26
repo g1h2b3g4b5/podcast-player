@@ -1,7 +1,7 @@
 // Runs after the queue page's own script (and shares its variables): the bar below drives the tabs, Play goes to the player.
 (() => {
   const st = document.createElement('style');
-  st.textContent = '.top .tabs,#refreshBtn,#funroot,#funSrcRoot,#funPodRoot,details.note{display:none!important}';
+  st.textContent = '.top .tabs .chip:not(#v-later){display:none!important}';
   document.head.appendChild(st);
   const top = parent !== window ? parent : null;
   const report = () => { try { top && top.ltQueue && top.ltQueue({ view, sort: document.getElementById('b-review').textContent.trim(), list: document.getElementById('b-next').textContent.trim() }); } catch (e) {} };

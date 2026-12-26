@@ -82,11 +82,19 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
   setInterval(() => { if (!document.hidden) pull(); }, 30e3);
 
-  // The queue reads the player's finished marks through "Google Sheets"; here they come from this site. Nothing else is
-  // reachable, so the trial cannot start a real task or touch the real sheet.
+  // The queue reads the player's finished marks and the Sermons and talks list through "Google Sheets". Here the marks come
+  // from this site and the talks from the copy (config/talks). Tasks are started by this site's server, which refuses any
+  // task whose key it does not have (none in the trial).
   const mcp = { callTool: async (server, tool, args) => {
     if (server === 'Google Sheets' && args && args.spreadsheetId === 'trial') return { payload: await call('/api/heard') };
-    if (server === 'Google Sheets') return { payload: { values: [] } };
+    if (server === 'Google Sheets') { await ready; const t = docs.get('config/talks'); return { payload: { values: t == null ? [] : copy(t).values || [] } }; }
+    if (tool === 'fire_trigger') {
+      const r = await fetch('/api/fire', { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: args.trigger_id, text: args.text }) });
+      if (r.ok) return { payload: { ok: true } };
+      if (r.type === 'opaqueredirect') tell('signin');
+      const code = ((await r.json().catch(() => null)) || {}).error || 'http_' + r.status;
+      throw Object.assign(new Error(code), { code });
+    }
     throw Object.assign(new Error('Not part of the trial'), { code: 'trial' });
   } };
   const downloads = null;

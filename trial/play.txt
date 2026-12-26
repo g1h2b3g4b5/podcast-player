@@ -23,7 +23,7 @@ window.ltPlayHere = async hash => {
   Q = items; ls.set('pp-queue', Q); ls.set('pp-back', null);
   const bp = hash.match(/[#&]bp=(lv-[\w-]+)~(\d+)~(\d+)/);
   if (bp && (!BK || +bp[3] > (BK.at || 0) + 60e3) && !H.has(bp[1])) { BK = { id: bp[1], t: +bp[2], at: +bp[3] }; ls.set('pp-book', BK); P[BK.id] = BK.t; ls.set('pp-posmap', P); }
-  lfPL = null; hydTried.clear(); for (const k in hydJob) delete hydJob[k];
+  spdLoad(); hydTried.clear(); for (const k in hydJob) delete hydJob[k];
   renderList(); renderPL(); hydrateAll();
   const k = Math.max(0, bookStart(Q, Q.findIndex(q => !(q.id && H.has(q.id)))));
   load(k, true, resumeAt(Q[k])); window.scrollTo(0, 0);

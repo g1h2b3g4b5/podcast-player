@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Load your queue copy</title>
 <style>:root{color-scheme:light dark}body{font:17px/1.45 system-ui;max-width:560px;margin:0 auto;padding:24px}input,button{font:inherit;width:100%;margin:12px 0;min-height:52px}button{border:0;border-radius:12px;background:#2347c5;color:#fff;font-weight:600}button:disabled{opacity:.5}#s{font-weight:600}</style>
 <h1>Load your queue copy</h1>
-<p>Choose the file <b>listening-trial-copy.json</b>. It goes into your own Cloudflare database. Loading it again replaces everything in the trial.</p>
+<p>Choose the file <b>listening-trial-copy.json</b>. It goes into your own Cloudflare account. Loading it again replaces everything in the trial.</p>
 <input type="file" id="f" accept=".json,application/json"><button id="go" disabled>Load the copy</button><p id="s" role="status"></p>
 <script>
 const f = document.getElementById('f'), go = document.getElementById('go'), s = document.getElementById('s');
@@ -18,6 +18,11 @@ go.onclick = async () => {
     const flush = async () => { if (!part.length) return; await post('/api/write', JSON.stringify(part)); n += part.length; s.textContent = 'Loading… ' + n + ' of ' + j.docs.length; part = []; size = 0; };
     for (const d of j.docs) { if (part.length >= 100 || size + d[1].length > 150000) await flush(); part.push(d); size += d[1].length; }
     await flush(); await post('/api/setup/page', j.page, 'text/plain');
+    const files = j.files || []; let done = 0;
+    for (const [name, b64] of files) {
+      await post('/api/setup/file?name=' + encodeURIComponent(name), Uint8Array.from(atob(b64), c => c.charCodeAt(0)), 'application/octet-stream');
+      s.textContent = 'Loading search lists and pictures… ' + (++done) + ' of ' + files.length;
+    }
     await caches.delete('lt-data'); localStorage.removeItem('lqt-out');
     s.innerHTML = '✓ Loaded ' + n + ' items. <a href="/">Open the player</a>';
   } catch (e) { s.textContent = 'It did not load: ' + e.message + '. Nothing outside the trial changed.'; go.disabled = false; }

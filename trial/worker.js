@@ -1,4 +1,4 @@
-// The private trial: the player, the queue's To Sort and Playlist, and a copy of the queue's data, behind Cloudflare Access.
+// The private trial: the player, the whole queue, and a copy of the queue's data, behind Cloudflare Access.
 // Every request is refused unless Access signed the visitor in (ctx.access), so nothing shows before sign-in is on.
 import PLAYER from '../index.html';
 import MANIFEST from '../manifest.json';
@@ -15,7 +15,16 @@ const H = (type, extra) => ({ 'Content-Type': type, 'Cache-Control': 'private, n
 const html = (s, status = 200) => new Response(s, { status, headers: H('text/html; charset=utf-8') });
 const js = s => new Response(s, { headers: H('text/javascript; charset=utf-8') });
 const json = (s, status = 200) => new Response(typeof s === 'string' ? s : JSON.stringify(s), { status, headers: H('application/json') });
-const PAGE = 300, MAX_OPS = 200, MAX_BODY = 1_900_000;
+const PAGE = 300, MAX_OPS = 200, MAX_BODY = 1_900_000, MAX_FILE = 10_000_000;
+// The queue page's own files: search lists, Fun Watch videos, artwork. Kept in KV, already compressed.
+const FILE = /^(search|fun)\/[\w.-]{1,80}\.(json|webp)$/;
+// The scheduled tasks the page may start, and the secret that holds each one's key. A task without a key is not started.
+const TASKS = {
+  trig_01WqXXjZ7htxDLW3M1cfWjSN: 'KEY_SUMMARY',
+  trig_015gjMPqD4eNF13MiEpnghaB: 'KEY_PUBLISH',
+  trig_01BzhvdC1G5jc5CUHAA9LjgL: 'KEY_VIDEOS',
+  trig_012sfYVjwUbyDM9MfpdYUuNc: 'KEY_ARTICLES'
+};
 
 // The player page, with its manifest fetched signed in, Play started in place (play.txt), and the To Sort / Playlist bar added.
 const HOME = PLAYER.replace('<link rel="manifest" href="manifest.json">', '<link rel="manifest" href="manifest.json" crossorigin="use-credentials"><script>window.PP_HEARD_URL="/api/heard"</script>')
@@ -30,8 +39,10 @@ export default {
       if (req.method === 'POST') {
         // Only this site's own pages may write.
         if (req.headers.get('Origin') !== url.origin) return json({ error: 'origin' }, 403);
+        if (p === '/api/setup/file') return await fileIn(req, env, url);
         if (+req.headers.get('Content-Length') > MAX_BODY) return json({ error: 'too big' }, 413);
         if (p === '/api/write') return await write(req, env);
+        if (p === '/api/fire') return await fireTask(req, env);
         if (p === '/api/heard') return await heardAdd(req, env);
         if (p === '/api/setup/clear') { await env.DB.batch(['docs', 'pages', 'heard'].map(t => env.DB.prepare('DELETE FROM ' + t))); return json({ ok: true }); }
         if (p === '/api/setup/page') { await env.DB.prepare("INSERT INTO pages (name, body) VALUES ('queue', ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body").bind(await req.text()).run(); return json({ ok: true }); }
@@ -39,6 +50,7 @@ export default {
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return json({ error: 'method' }, 405);
       if (p.startsWith('/a/')) return await audio(req, env, url);
+      if (p.startsWith('/search/') || p.startsWith('/fun/')) return await fileOut(req, env, p.slice(1));
       switch (p) {
         case '/': case '/index.html': return html(HOME);
         case '/manifest.json': return json({ ...MANIFEST, name: 'Listening (trial)', short_name: 'Listening trial', start_url: '/', scope: '/' });
@@ -95,6 +107,38 @@ async function heardAdd(req, env) {
 async function heardList(env) {
   const { results } = await env.DB.prepare('SELECT at, id FROM heard ORDER BY n DESC LIMIT 600').all();
   return json({ values: results.reverse().map(r => [r.at, r.id]) });
+}
+// JSON files arrive and leave gzipped, so the Worker never spends time on them.
+async function fileIn(req, env, url) {
+  const name = url.searchParams.get('name') || '', len = +req.headers.get('Content-Length');
+  if (!FILE.test(name)) return json({ error: 'name' }, 400);
+  if (!(len > 0 && len <= MAX_FILE)) return json({ error: 'size' }, 413);
+  await env.FILES.put(name, req.body, { metadata: { tag: '"' + crypto.randomUUID() + '"' } });
+  return json({ ok: true });
+}
+async function fileOut(req, env, name) {
+  if (!FILE.test(name)) return json({ error: 'not found' }, 404);
+  const { value, metadata } = await env.FILES.getWithMetadata(name, { type: 'stream' });
+  if (!value) return json({ error: 'not found' }, 404);
+  const tag = (metadata && metadata.tag) || '', gz = name.endsWith('.json');
+  const h = H(gz ? 'application/json' : 'image/webp', tag ? { ETag: tag } : {});
+  // Cloudflare can mark the tag as weak (W/) on the way out, so compare without that mark.
+  if (tag && (req.headers.get('If-None-Match') || '').replace(/^W\//, '') === tag) { await value.cancel(); return new Response(null, { status: 304, headers: h }); }
+  if (gz) h['Content-Encoding'] = 'gzip';
+  return new Response(value, { headers: h, ...(gz ? { encodeBody: 'manual' } : {}) });
+}
+// Starts one of Ryan's scheduled tasks. Only the tasks in TASKS, and only once their key has been added to the Worker.
+async function fireTask(req, env) {
+  const b = await req.json(), id = b && b.id, key = Object.hasOwn(TASKS, id) && env[TASKS[id]];
+  if (!Object.hasOwn(TASKS, id)) return json({ error: 'unknown_task' }, 400);
+  if (!key) return json({ error: 'not_connected' }, 409);
+  const r = await fetch('https://api.anthropic.com/v1/claude_code/routines/' + id + '/fire', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'anthropic-version': '2026-10-21', 'Content-Type': 'application/json' },
+    body: JSON.stringify(typeof b.text === 'string' ? { text: b.text.slice(0, 2000) } : {})
+  });
+  if (r.ok) return json({ ok: true });
+  console.error('fire', TASKS[id], r.status);
+  return json({ error: r.status === 429 ? 'too_many_starts' : r.status === 401 || r.status === 403 ? 'key_refused' : 'task_error_' + r.status }, 502);
 }
 // Recordings, with byte ranges passed through so skipping works.
 async function audio(req, env, url) {
