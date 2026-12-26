@@ -3,9 +3,10 @@
 Used by the "Listening Queue tweets (daily)" scheduled task, which downloads into DIR:
   DIR/config/xAccts.json   {list: [{h: handle, name?, top?, own?, mins?}]}      (edited in the queue's Sources tab)
       top: at most this many posts a day (the most-liked; own: his own posts' share, default 0.7).
-      mins: at most this many minutes of listening a day (Ryan, Dec 8 2026). The posts with the most interactions
-            (likes, reposts, quotes and replies) are kept until the time is used up, counting everything that is read:
-            the quoted posts, picture descriptions and interpretations. Takes the place of top when both are set.
+      mins: minutes of listening a day (Ryan, Dec 8 2026). The posts with the most interactions (likes, reposts,
+            quotes and replies) are kept until the time is used up, counting everything that is read: the quoted
+            posts, picture descriptions and interpretations. Not a hard limit (Ryan, Dec 26 2026): while there is
+            time left another post is started, and a post that is started is read to its end, however long. Takes the place of top when both are set.
   DIR/feed/tw.json          {items: [...], seen: {handle: [ids]}, last: {handle: iso}}
 
   python3 -I lqtw.py fetch DIR
@@ -256,7 +257,7 @@ def fetch(D):
         n_own = min(len(own), round(top * float(a.get('own', 0.7)))) if top else len(own)
         if mins:
             # Time limit (Ryan, Dec 8 2026): own posts and reposts together, most interactions first, until about
-            # 1.3 times the minutes are chosen; build() then trims to the minutes with the real spoken length.
+            # 1.3 times the minutes are chosen; build() then stops at the minutes by the real spoken length.
             pick, t = [], 0.0
             for p in sorted(cand, key=lambda p: score(p['t']), reverse=True):
                 if t >= mins * 60 * 1.3:
@@ -451,8 +452,7 @@ def head(a):
     when = f'{d2:%A}, {d2:%B} {d2.day}' if d1 == d2 else f'{d1:%A}, {d1:%B} {d1.day} to {d2:%A}, {d2:%B} {d2.day}'
     out = f'{a["name"]} on X, {n} post{"s" if n != 1 else ""} from {when}'
     if a.get('mins') and a.get('of', 0) > n:
-        m = a['mins']
-        return out + f', the ones with the most interactions of {a["of"]}, kept to about {m:g} minute{"s" if m != 1 else ""}.'
+        return out + f', the ones with the most interactions of {a["of"]}.'
     return out + (f', his most-liked of {a["of"]}.' if a.get('top') else '.')
 
 
@@ -465,9 +465,10 @@ def item_paras(name, it, desc, interp, h):
 
 
 def fit(data, desc, interp, heard, ct):
-    """Accounts with a time limit (mins): keep the posts with the most interactions whose full spoken length (quoted
-    posts, pictures and interpretation included) fits in the minutes, then read them oldest first. The best one is
-    always kept, even if it is longer. A post dropped here is no longer "already heard": another account's list that
+    """Accounts with a time limit (mins): take the posts with the most interactions, one after another, for as long as
+    there is time left when the next one would start, then read them oldest first. The last one taken is read to its
+    end, even if that runs past the limit (Ryan, Dec 26 2026). The length counts everything that is read: quoted
+    posts, pictures and interpretation. A post dropped here is no longer "already heard": another account's list that
     builds on it reads it in full instead of pointing to it."""
     dropped = set()
     for h, a in data['accts'].items():
@@ -477,9 +478,10 @@ def fit(data, desc, interp, heard, ct):
         cost = {id(it): (len(' '.join(item_paras(a['name'], it, desc, interp, h)).split()) + 2) / WPM * 60 for it in a['items']}
         keep, used = set(), 0.0
         for it in sorted(a['items'], key=lambda i: i.get('score', 0), reverse=True):
-            if used + cost[id(it)] <= budget or not keep:
-                keep.add(id(it))
-                used += cost[id(it)]
+            if keep and used >= budget:
+                break
+            keep.add(id(it))
+            used += cost[id(it)]
         for it in a['items']:
             if id(it) not in keep:
                 dropped.update(c['id'] for c in it['chain'] if not c.get('heard'))
