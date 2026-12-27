@@ -20,7 +20,7 @@ const PAGE = 300, MAX_OPS = 200, MAX_BODY = 1_900_000, MAX_FILE = 10_000_000;
 const FILE = /^(search|fun)\/[\w.-]{1,80}\.(json|webp)$/;
 // The scheduled tasks the page may start, and the secret that holds each one's key. A task without a key is not started.
 const TASKS = {
-  trig_01WqXXjZ7htxDLW3M1cfWjSN: 'KEY_SUMMARY',
+  trig_01Wbxdy31AdKvCjEymmYnrak: 'KEY_SUMMARY',
   trig_015gjMPqD4eNF13MiEpnghaB: 'KEY_PUBLISH',
   trig_01BzhvdC1G5jc5CUHAA9LjgL: 'KEY_VIDEOS',
   trig_012sfYVjwUbyDM9MfpdYUuNc: 'KEY_ARTICLES'
