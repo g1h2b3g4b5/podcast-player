@@ -53,7 +53,7 @@ export default {
       if (p.startsWith('/a/')) return await audio(req, env, url);
       if (p.startsWith('/search/') || p.startsWith('/fun/')) return await fileOut(req, env, p.slice(1));
       switch (p) {
-        case '/': case '/index.html': return html(HOME);
+        case '/': case '/index.html': return html(await mailForm(env) ? HOME.replace('window.PP_HEARD_URL=', 'window.PP_MAIL=1;window.PP_HEARD_URL=') : HOME);
         case '/manifest.json': return json({ ...MANIFEST, name: 'Listening (trial)', short_name: 'Listening trial', start_url: '/', scope: '/' });
         case '/icon-192.png': return new Response(ICON192, { headers: H('image/png') });
         case '/icon-512.png': return new Response(ICON512, { headers: H('image/png') });
@@ -106,9 +106,30 @@ async function write(req, env) {
 // What the player finished (the same short codes it sends to the Google Form on the current site).
 async function heardAdd(req, env) {
   const b = await req.json(), id = b && b.id;
+  if (typeof id === 'string' && id.startsWith('em-')) return await mailOn(id, env);
   if (typeof id !== 'string' || !id || id.length > 2000) return json({ error: 'id' }, 400);
   await env.DB.prepare('INSERT INTO heard (at, id) VALUES (?, ?)').bind(new Date().toISOString(), id).run();
   return json({ ok: true });
+}
+// "Send to email" in the player: a row em-{s, b, k} goes on to Ryan's Google Form, where a script of his own sends the email.
+// The form's id and field are in the private document config/mailform {f, e} (pack.py --live writes it), never in this code.
+// The player keeps a row it could not send and holds later finished marks behind it, so only a passing failure answers 502.
+async function mailForm(env) {
+  const r = await env.DB.prepare("SELECT data FROM docs WHERE path = 'config/mailform' AND data IS NOT NULL").first();
+  const m = r && JSON.parse(r.data);
+  return m && /^[\w-]{20,100}$/.test(m.f) && /^\d{1,20}$/.test(m.e) ? m : null;
+}
+async function mailOn(id, env) {
+  const m = await mailForm(env);
+  if (!m || id.length > 8000) { console.error('email dropped', m ? 'too long' : 'no form'); return json({ ok: true, sent: false }); }
+  let status = 0;
+  try {
+    const r = await fetch('https://docs.google.com/forms/d/e/' + m.f + '/formResponse', { method: 'POST', redirect: 'manual', body: new URLSearchParams({ ['entry.' + m.e]: id }) });
+    status = r.status;
+  } catch (e) { /* no answer: status stays 0 */ }
+  if (status === 200) return json({ ok: true, sent: true });
+  console.error('email not passed on', status);
+  return status === 0 || status === 429 || status >= 500 ? json({ error: 'form_' + status }, 502) : json({ ok: true, sent: false });
 }
 async function heardList(env) {
   const { results } = await env.DB.prepare('SELECT at, id FROM heard ORDER BY n DESC LIMIT 600').all();

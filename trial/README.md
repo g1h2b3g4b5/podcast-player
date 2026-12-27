@@ -11,3 +11,4 @@ A Cloudflare Worker (`listening-trial`) that serves the player and the whole que
 - **Queue files:** the search lists, Fun Watch videos and artwork are in the KV namespace `listening-files`, JSON already gzipped, loaded on `/setup` with the rest.
 - **Tasks:** `/api/fire` starts a scheduled task only if it is listed in `TASKS` in `worker.js` and its key is saved as a Worker secret (`KEY_SUMMARY`, `KEY_PUBLISH`, `KEY_VIDEOS`, `KEY_ARTICLES`). Without keys, Refresh and the summary buttons only say so.
 - **Background jobs:** `/api/job/*` lets the cloud tasks and the Old Mac read and save documents, upload queue files and start tasks. They use `tools/lqdb.py` and pass the sign-in with a Cloudflare Access service token (a Service Auth policy on the existing Access application).
+- **Send to email:** the player's `em-` rows are passed on to the Google Form named in the private document `config/mailform`. Without that document the button opens a mail draft.

@@ -36,6 +36,8 @@ for p in parts:
     col, f = p.split('=', 1)
     for line in open(f, encoding='utf-8'):
         d = json.loads(line)
+        if live and col == 'config' and d['id'] == 'loop':   # the player's "Send to email" goes on to this form (worker.js mailOn)
+            docs.append(['config/mailform', json.dumps({'f': d['data']['formId'], 'e': str(d['data']['entry'])})])
         if col == 'config' and (d['id'] in SKIP or d['id'].startswith('vs-')): continue
         docs.append([col + '/' + d['id'], json.dumps(d['data'], ensure_ascii=False, separators=(',', ':'))])
 docs.append(['config/loop', json.dumps({'sheetId': 'trial', 'formId': 'trial', 'entry': '1'})])
