@@ -257,10 +257,11 @@ def fetch(D):
         n_own = min(len(own), round(top * float(a.get('own', 0.7)))) if top else len(own)
         if mins:
             # Time limit (Ryan, Dec 8 2026): own posts and reposts together, most interactions first, until about
-            # 1.3 times the minutes are chosen; build() then stops at the minutes by the real spoken length.
+            # twice the minutes are chosen; build() then stops at the minutes by the real spoken length. (It was 1.3 times
+            # until Dec 27 2026, when the James Lindsay posts ran out at 2:55 of 3:00: the lengths here are only rough.)
             pick, t = [], 0.0
             for p in sorted(cand, key=lambda p: score(p['t']), reverse=True):
-                if t >= mins * 60 * 1.3:
+                if t >= mins * 60 * 2:
                     break
                 pick.append(p)
                 t += est_secs(p['t'], heard)
