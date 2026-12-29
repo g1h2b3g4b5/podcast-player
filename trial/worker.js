@@ -27,7 +27,7 @@ const TASKS = {
 };
 
 // The player page, with its manifest fetched signed in, Play started in place (play.txt), and the To Sort / Playlist bar added.
-const HOME = PLAYER.replace('<link rel="manifest" href="manifest.json">', '<link rel="manifest" href="manifest.json" crossorigin="use-credentials"><script>window.PP_HEARD_URL="/api/heard"</script>')
+const HOME = PLAYER.replace('<title>Listening Player</title>', '<title>GrabEar</title>').replace('<link rel="manifest" href="manifest.json">', '<link rel="manifest" href="manifest.json" crossorigin="use-credentials"><script>window.PP_HEARD_URL="/api/heard"</script>')
   .replace('\nif (Q.length) load(i, false, startAt);', m => '\n' + PLAY + m)
   .replace('</body>', () => SHELL + '\n</body>');
 
@@ -54,7 +54,7 @@ export default {
       if (p.startsWith('/search/') || p.startsWith('/fun/')) return await fileOut(req, env, p.slice(1));
       switch (p) {
         case '/': case '/index.html': return html(await mailForm(env) ? HOME.replace('window.PP_HEARD_URL=', 'window.PP_MAIL=1;window.PP_HEARD_URL=') : HOME);
-        case '/manifest.json': return json({ ...MANIFEST, name: 'Listening (trial)', short_name: 'Listening trial', start_url: '/', scope: '/' });
+        case '/manifest.json': return json({ ...MANIFEST, name: 'GrabEar', short_name: 'GrabEar', start_url: '/', scope: '/' });
         case '/icon-192.png': return new Response(ICON192, { headers: H('image/png') });
         case '/icon-512.png': return new Response(ICON512, { headers: H('image/png') });
         case '/sw.js': return js(SW);
