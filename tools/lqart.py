@@ -74,6 +74,11 @@ def pdate(s):
 
 
 def get(url, limit=4 << 20, headers=None):
+    if url.startswith('http://'):   # the cloud's network only lets https through; http stays for a site without it
+        try:
+            return get('https://' + url[7:], limit, headers)
+        except Exception:
+            pass
     req = urllib.request.Request(url, headers=headers or UA)
     for attempt in (1, 2):          # one more try after a dropped connection
         try:

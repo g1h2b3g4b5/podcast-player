@@ -1,0 +1,13 @@
+// The trial's offline copy: the player page, the queue page and their scripts. Network first, so a change shows at once.
+// Recordings and data calls are never touched here (the player keeps its own saved audio; the queue keeps its own copy).
+const C = 'lt-v1', FILES = ['/', '/queue', '/shim.js', '/glue.js', '/manifest.json', '/icon-192.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(f => fetch(f, { cache: 'no-cache' }).then(r => r.ok && !r.redirected ? c.put(f, r) : null).catch(() => {}))))); self.skipWaiting(); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^lt-v/.test(k) && k !== C).map(k => caches.delete(k))))); self.clients.claim(); });
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || !FILES.includes(u.pathname)) return;   // sign-in, data and audio go straight out
+  // When the sign-in has run out, Access answers with a redirect to its own site; the fetch then fails and the saved page
+  // opens, and the page itself offers the sign-in button.
+  e.respondWith(fetch(u.pathname, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { if (r.ok && !r.redirected) { const copy = r.clone(); caches.open(C).then(c => c.put(u.pathname, copy)); } return r; })
+    .catch(() => caches.match(u.pathname, { cacheName: C }).then(r => r || Response.error())));
+});
