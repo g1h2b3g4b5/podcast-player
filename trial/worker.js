@@ -42,10 +42,14 @@ export default {
         if (req.headers.get('Origin') !== url.origin) return json({ error: 'origin' }, 403);
         if (p === '/api/setup/file') return await fileIn(req, env, url);
         if (+req.headers.get('Content-Length') > MAX_BODY) return json({ error: 'too big' }, 413);
-        if (p === '/api/write') return await write(req, env);
+        if (p === '/api/write') {
+          // A page holding a copy from before the last load (or from before this check) may not write: its lists are old.
+          if (req.headers.get('X-Gen') !== await gen(env)) return json({ error: 'old copy' }, 409);
+          return await write(req, env);
+        }
         if (p === '/api/fire') return await fireTask(req, env);
         if (p === '/api/heard') return await heardAdd(req, env);
-        if (p === '/api/setup/clear') { await env.DB.batch(['docs', 'pages', 'heard'].map(t => env.DB.prepare('DELETE FROM ' + t))); return json({ ok: true }); }
+        if (p === '/api/setup/clear') { const g = crypto.randomUUID(); await env.DB.batch([...['docs', 'pages', 'heard'].map(t => env.DB.prepare('DELETE FROM ' + t)), env.DB.prepare("INSERT INTO pages (name, body) VALUES ('gen', ?)").bind(g)]); return json({ ok: true, gen: g }); }
         if (p === '/api/setup/page') { await env.DB.prepare("INSERT INTO pages (name, body) VALUES ('queue', ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body").bind(await req.text()).run(); return json({ ok: true }); }
         return json({ error: 'not found' }, 404);
       }
@@ -80,11 +84,14 @@ export default {
 
 // Documents changed after ?since=, oldest change first. The stored text is passed along as it is (never parsed here:
 // the free plan allows 10 ms of work per request).
+// Names the current load of the data. Loading a new file starts the revision numbers again, so a device whose copy carries
+// another name must read everything again: its own revision number means nothing here.
+async function gen(env) { const r = await env.DB.prepare("SELECT body FROM pages WHERE name = 'gen'").first(); return r ? r.body : '1'; }
 async function docs(url, env) {
   const since = Math.max(0, parseInt(url.searchParams.get('since'), 10) || 0);
   const { results } = await env.DB.prepare('SELECT path, data, rev FROM docs WHERE rev > ? ORDER BY rev LIMIT ' + PAGE).bind(since).all();
   const last = results.length ? results[results.length - 1].rev : since;
-  return json('{"rev":' + last + ',"more":' + (results.length === PAGE) + ',"docs":[' + results.map(r => '[' + JSON.stringify(r.path) + ',' + (r.data === null ? 'null' : r.data) + ']').join(',') + ']}');
+  return json('{"gen":' + JSON.stringify(await gen(env)) + ',"rev":' + last + ',"more":' + (results.length === PAGE) + ',"docs":[' + results.map(r => '[' + JSON.stringify(r.path) + ',' + (r.data === null ? 'null' : r.data) + ']').join(',') + ']}');
 }
 function badOps(ops) {
   if (!Array.isArray(ops) || !ops.length || ops.length > MAX_OPS) return 'ops';

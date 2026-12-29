@@ -4,7 +4,7 @@
 (() => {
   window.LQ_TRIAL = true;
   const docs = new Map(), subs = new Set(), OUT = 'lqt-out', STORE = 'lt-data';
-  let rev = 0, live = false, readyRes, saveT = null, busy = false, again = false, sending = null;
+  let rev = 0, gen = '', live = false, readyRes, saveT = null, busy = false, again = false, sending = null;
   const ready = new Promise(r => { readyRes = r; });
   const rd = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
   let out = rd(OUT, []);
@@ -43,14 +43,14 @@
   }
   function send() {
     if (sending) return sending;
-    if (!out.length || !navigator.onLine) return Promise.resolve();
+    if (!out.length || !gen || !navigator.onLine) return Promise.resolve();
     sending = (async () => {
       try {
         while (out.length) {
-          const part = out.slice(0, 100); await call('/api/write', { method: 'POST', body: JSON.stringify(part) });
+          const part = out.slice(0, 100); await call('/api/write', { method: 'POST', body: JSON.stringify(part), headers: { 'Content-Type': 'application/json', 'X-Gen': gen } });
           out = out.filter(o => !part.includes(o)); saveOut(); tell('ok');
         }
-      } catch (e) { if (e.code !== 'signin') tell('unsent'); }
+      } catch (e) { if (e.status === 409) { gen = ''; setTimeout(pull, 0); } else if (e.code !== 'signin') tell('unsent'); }
       sending = null;
     })();
     return sending;
@@ -58,23 +58,31 @@
   async function pull() {
     if (busy) { again = true; return; } busy = true;
     try {
-      await send(); const hit = []; let first = !live;
+      await send(); const hit = []; let first = !live, seen = null;
       for (;;) {
-        const r = await call('/api/docs?since=' + rev), mine = new Set(out.map(o => o[0]));
+        const r = await call('/api/docs?since=' + rev);
+        // This copy is from before the last load of the data: read everything again, and drop what is no longer there. Of the
+        // changes still waiting here only the marks are sent; lists made from the old copy would undo newer ones.
+        if (r.gen !== gen) { gen = r.gen; out = out.filter(o => o[0].startsWith('state/') && o[1] !== null); saveOut(); seen = new Set(); if (rev) { rev = 0; continue; } }
+        if (seen) r.docs.forEach(d => seen.add(d[0]));
+        const mine = new Set(out.map(o => o[0]));
         // A change still waiting to be sent from here wins over an older one from the server.
         r.docs.forEach(([p, d]) => { if (mine.has(p)) return; const t = d === null ? null : JSON.stringify(d); if ((docs.get(p) ?? null) === t) return; if (t === null) docs.delete(p); else docs.set(p, t); hit.push(p); });
         rev = r.rev; if (!r.more) break;
       }
+      if (seen) { const keepers = new Set(out.map(o => o[0])); [...docs.keys()].forEach(p => { if (!seen.has(p) && !keepers.has(p)) { docs.delete(p); hit.push(p); } }); }
       live = true; tell('ok'); if (hit.length) { changed(hit); keep(); }
       if (first) { readyRes(); if (!hit.length) keep(); }
     } catch (e) { if (docs.size) readyRes(); }
     busy = false; if (again) { again = false; pull(); }
   }
-  function keep() { clearTimeout(saveT); saveT = setTimeout(async () => { try { const c = await caches.open(STORE); await c.put('/lt-snapshot', new Response(JSON.stringify({ rev, docs: [...docs] }))); } catch (e) {} }, 1500); }
+  function keep() { clearTimeout(saveT); saveT = setTimeout(async () => { try { const c = await caches.open(STORE); await c.put('/lt-snapshot', new Response(JSON.stringify({ rev, gen, docs: [...docs] }))); } catch (e) {} }, 1500); }
   async function start() {
-    try { const r = await (await caches.open(STORE)).match('/lt-snapshot'); if (r) { const s = await r.json(); rev = s.rev || 0; s.docs.forEach(([p, t]) => docs.set(p, t)); } } catch (e) {}
+    try { const r = await (await caches.open(STORE)).match('/lt-snapshot'); if (r) { const s = await r.json(); rev = s.rev || 0; gen = s.gen || ''; s.docs.forEach(([p, t]) => docs.set(p, t)); } } catch (e) {}
     out.forEach(([p, t]) => t === null ? docs.delete(p) : docs.set(p, t));
-    if (docs.size) readyRes();
+    // Without a named copy (or with an older one) the page waits for the first full answer, so it never works from old lists;
+    // offline it opens with what it has.
+    if (docs.size && gen) readyRes();
     pull();
   }
   start();

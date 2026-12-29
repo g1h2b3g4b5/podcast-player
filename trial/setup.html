@@ -6,13 +6,14 @@
 <script>
 const f = document.getElementById('f'), go = document.getElementById('go'), s = document.getElementById('s');
 f.onchange = () => { go.disabled = !f.files.length; };
-const post = async (p, body, type) => { const r = await fetch(p, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': type || 'application/json' }, body }); if (!r.ok) throw new Error(r.type === 'opaqueredirect' ? 'sign in again, then retry' : 'error ' + r.status); };
+let gen = '';
+const post = async (p, body, type) => { const r = await fetch(p, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': type || 'application/json', 'X-Gen': gen }, body }); if (!r.ok) throw new Error(r.type === 'opaqueredirect' ? 'sign in again, then retry' : 'error ' + r.status); return r.json(); };
 go.onclick = async () => {
   go.disabled = true;
   try {
     s.textContent = 'Reading the file…';
     const j = JSON.parse(await f.files[0].text()); if (j.kind !== 'listening-trial' || !Array.isArray(j.docs) || typeof j.page !== 'string') throw new Error('this is not the trial copy file');
-    await post('/api/setup/clear', '{}');
+    gen = (await post('/api/setup/clear', '{}')).gen;
     // Small parts: at most 100 items or about 150 KB each.
     let part = [], size = 0, n = 0;
     const flush = async () => { if (!part.length) return; await post('/api/write', JSON.stringify(part)); n += part.length; s.textContent = 'Loading… ' + n + ' of ' + j.docs.length; part = []; size = 0; };
