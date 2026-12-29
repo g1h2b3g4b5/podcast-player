@@ -2,6 +2,8 @@
 (() => {
   const st = document.createElement('style');
   st.textContent = '.top .tabs .chip:not(#v-later){display:none!important}';
+  // Wide windows: a section's buttons go under its title when they don't fit beside it, instead of covering it.
+  st.textContent += '@media (min-width:561px){.shead{flex-wrap:wrap}.shead>.stoggle{flex:1 1 auto;max-width:100%}.shead>.sact{margin-left:auto}}';
   document.head.appendChild(st);
   const top = parent !== window ? parent : null;
   const report = () => { try { top && top.ltQueue && top.ltQueue({ view, sort: document.getElementById('b-review').textContent.trim(), list: document.getElementById('b-next').textContent.trim() }); } catch (e) {} };
