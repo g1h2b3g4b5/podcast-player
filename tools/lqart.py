@@ -338,8 +338,28 @@ def words(paras):
     return sum(len(x.split()) for x in paras)
 
 
+def is_link_list(paras):
+    """True when most of the words are in lines that do not end like a sentence: a list of headlines, not a post.
+    (Real posts measured on Dec 29, 2026 had 83% or more in sentences; Protestia's headline list had 29%.)"""
+    return words([x for x in paras if x[-1:] in '.!?:…"”\'’)']) < 0.5 * words(paras)
+
+
+def same_post(paras, other):
+    """Whether OTHER holds the post that PARAS (the feed's text) begins: the first words of one of its first
+    paragraphs are in it. With no feed text there is nothing to compare, so it counts as the same."""
+    flat = lambda x: ' '.join(re.findall(r'\w+', norm(x)))
+    text = f" {flat(' '.join(other))} "
+    starts = [' '.join(flat(x).split()[:8]) for x in paras[:4]]
+    starts = [x for x in starts if len(x.split()) >= 4] or [x for x in starts if x]
+    return not starts or any(f' {x} ' in text for x in starts)
+
+
 def html_text(markup):
+    """The post's paragraphs from its web page, or [] when only a list of headlines was found: on Protestia the
+    <article> tags hold the "more posts" cards and the post itself is outside them (Dec 29, 2026)."""
     paras = paragraphs(markup, want_article=True)
+    if is_link_list(paras):
+        return []
     # Outside an <article>, menus and link lists come through as short lines: keep real sentences and headings between them.
     keep = [x for x in paras if len(x.split()) >= 8 or (x[-1:] in '.!?:"”' and len(x.split()) >= 3)]
     return keep if words(keep) >= 0.6 * words(paras) or words(keep) >= MIN_WORDS else paras
@@ -930,7 +950,7 @@ def post_text(it, blogs):
     if teaser:
         try:
             pg = page_text(it['url'])
-            if words(pg) > words(best) * 1.2:
+            if words(pg) > words(best) * 1.2 and same_post(best, pg):
                 best = pg
             it['_page'] = True      # the post's own page was read: a short post is the whole post, not a teaser
         except Exception as e:
@@ -938,7 +958,7 @@ def post_text(it, blogs):
                 if not mac_text(D_CUR[0], it['id']):
                     raise RuntimeError(f'could not open the post ({str(e)[:80]})')
     mac = mac_text(D_CUR[0], it['id'])
-    if mac and words(mac) > words(best) * 1.2:
+    if mac and words(mac) > words(best) * 1.2 and same_post(best, mac):
         best = mac
         it['_page'] = True
     if best and norm(best[0]) == norm(it.get('title')):
