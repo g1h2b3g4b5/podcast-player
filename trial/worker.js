@@ -8,6 +8,7 @@ import SHELL from './shell.html';
 import SHIM from './shim.txt';
 import GLUE from './glue.txt';
 import PLAY from './play.txt';
+import PLACE from './place.txt';
 import SW from './sw.txt';
 import SETUP from './setup.html';
 
@@ -28,7 +29,7 @@ const TASKS = {
 
 // The player page, with its manifest fetched signed in, Play started in place (play.txt), and the To Sort / Playlist bar added.
 const HOME = PLAYER.replace('<title>Listening Player</title>', '<title>GrabEar</title>').replace('<link rel="manifest" href="manifest.json">', '<link rel="manifest" href="manifest.json" crossorigin="use-credentials"><script>window.PP_HEARD_URL="/api/heard"</script>')
-  .replace('\nif (Q.length) load(i, false, startAt);', m => '\n' + PLAY + m)
+  .replace('\nif (Q.length) load(i, false, startAt);', m => '\n' + PLAY + '\n' + PLACE + m)
   .replace('</body>', () => SHELL + '\n</body>');
 
 export default {
@@ -49,6 +50,7 @@ export default {
         }
         if (p === '/api/fire') return await fireTask(req, env);
         if (p === '/api/heard') return await heardAdd(req, env);
+        if (p === '/api/places') return await placesAdd(req, env);
         if (p === '/api/setup/clear') { const g = crypto.randomUUID(); await env.DB.batch([...['docs', 'pages', 'heard'].map(t => env.DB.prepare('DELETE FROM ' + t)), env.DB.prepare("INSERT INTO pages (name, body) VALUES ('gen', ?)").bind(g)]); return json({ ok: true, gen: g }); }
         if (p === '/api/setup/page') { await env.DB.prepare("INSERT INTO pages (name, body) VALUES ('queue', ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body").bind(await req.text()).run(); return json({ ok: true }); }
         return json({ error: 'not found' }, 404);
@@ -73,6 +75,7 @@ export default {
         case '/api/me': return json({ ok: true });
         case '/api/docs': return await docs(url, env);
         case '/api/heard': return await heardList(env);
+        case '/api/places': return await places(url, env);
       }
       return json({ error: 'not found' }, 404);
     } catch (e) {
@@ -108,6 +111,21 @@ async function write(req, env) {
   if (bad) return json({ error: bad }, 400);
   const st = env.DB.prepare('INSERT INTO docs (path, data, rev) VALUES (?, ?, (SELECT COALESCE(MAX(rev), 0) + 1 FROM docs)) ON CONFLICT(path) DO UPDATE SET data = excluded.data, rev = excluded.rev');
   await env.DB.batch(ops.map(o => st.bind(o[0], o[1])));
+  return json({ ok: true });
+}
+// The place in each episode, shared by the devices (see place.txt). d = the device's own notes as JSON text, passed along as
+// they are; at = when it was heard; n = the order of arrival, so a device asks only for what is new.
+async function places(url, env) {
+  const since = Math.max(0, parseInt(url.searchParams.get('since'), 10) || 0);
+  const { results } = await env.DB.prepare('SELECT id, at, t, d, n FROM places WHERE n > ? ORDER BY n LIMIT 1000').bind(since).all();
+  return json({ n: results.length ? results[results.length - 1].n : since, rows: results.map(r => [r.id, r.at, r.t, r.d]) });
+}
+async function placesAdd(req, env) {
+  const rows = await req.json(), now = Date.now();
+  if (!Array.isArray(rows) || !rows.length || rows.length > 100 || rows.some(r => !Array.isArray(r) || !/^[\w-]{1,80}$/.test(r[0]) || !(r[1] > 0) || !(r[2] >= 0) || typeof r[3] !== 'string' || r[3].length > 6000)) return json({ error: 'places' }, 400);
+  // A newer place replaces an older one; two from before places had times (at = 1): the furthest.
+  const st = env.DB.prepare('INSERT INTO places (id, at, t, d, n) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(n), 0) + 1 FROM places)) ON CONFLICT(id) DO UPDATE SET at = excluded.at, t = excluded.t, d = excluded.d, n = excluded.n WHERE excluded.at > places.at OR (excluded.at = places.at AND excluded.t > places.t)');
+  await env.DB.batch(rows.map(r => st.bind(r[0], Math.min(Math.round(r[1]), now), r[2], r[3])));
   return json({ ok: true });
 }
 // What the player finished (the same short codes it sends to the Google Form on the current site).

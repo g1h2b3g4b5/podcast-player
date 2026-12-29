@@ -1,0 +1,95 @@
+// Added to the player's own script by worker.js. Keeps the place in every episode the same on all of Ryan's devices.
+// For each item, what is kept is: the place in the episode (p) and in its summary (s), the segments' places (g), whether the
+// episode or the summary was chosen (m), and finished (h). The newest listening wins, by the time it was heard, not sent.
+// A place is only stamped once it was really played or moved here: just opening an item must not beat the other device.
+const plc = (() => {
+  const KEY = 'pp-place', st = Object.assign({ at: {}, sent: {}, n: 0 }, ls.get(KEY, {})), known = {}, touched = new Set(), START = 1;
+  let busy = null, lastPull = 0, sendT = null;
+  const ok = id => typeof id === 'string' && /^[\w-]{1,80}$/.test(id) && !id.startsWith('fx-');
+  const keep = () => { const ks = Object.keys(st.at); if (ks.length > 500) ks.sort((a, b) => st.at[a] - st.at[b]).slice(0, ks.length - 500).forEach(k => { delete st.at[k]; delete st.sent[k]; }); ls.set(KEY, st); };
+  const r1 = t => Math.round(t * 10) / 10, nums = o => { const x = {}; Object.keys(o || {}).forEach(k => { if (typeof o[k] === 'number' && o[k] > 0) x[k] = r1(o[k]); }); return Object.keys(x).length ? x : null; };
+  function snap(id) {
+    const x = {}, g = SG[id];
+    if (P[id] > 0) x.p = r1(P[id]); if (P['S:' + id] > 0) x.s = r1(P['S:' + id]);
+    if (g) { const y = {}; if (g.k) y.k = String(g.k); ['o', 's', 'b'].forEach(f => { const v = nums(g[f]); if (v) y[f] = v; }); if (g.m && Object.keys(g.m).length) y.m = Object.assign({}, g.m); if (Object.keys(y).length) x.g = y; }
+    if (sumMode[id] != null && sumMode[id] !== 0) x.m = String(sumMode[id]); if (H.has(id)) x.h = 1;
+    return x;
+  }
+  const near = (a, b) => typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 3 : a && b && typeof a === 'object' && typeof b === 'object' ? [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => near(a[k], b[k])) : a === b;
+  const cur = () => (Q[i] && Q[i].id) || '';
+  const ids = () => [...new Set([...Q.map(q => q.id), ...Object.keys(P).map(k => k.replace(/^S:/, '')), ...Object.keys(SG)])].filter(ok);
+  const playing = () => !au.paused || (wantPlay && !!(fxWait || waitId));
+  function look() {   // stamp what changed here since the last look
+    let n = 0;
+    for (const id of ids()) {
+      const x = snap(id); if (known[id] && near(known[id], x)) continue;
+      if (known[id] && id === cur() && !touched.has(id)) { known[id] = x; continue; }
+      const first = !known[id]; known[id] = x; if (first) continue;
+      st.at[id] = Date.now(); n++;
+    }
+    if (n) { keep(); clearTimeout(sendT); sendT = setTimeout(send, au.paused ? 300 : 12000); }
+  }
+  async function call(body, bye) {
+    const r = await fetch('/api/places' + (body ? '' : '?since=' + st.n), body ? { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body, keepalive: !!bye } : { redirect: 'manual', cache: 'no-store' });
+    if (!r.ok) { if (r.type === 'opaqueredirect' && window.ltStatus) window.ltStatus('signin'); throw new Error('http ' + r.status); }
+    return r.json();
+  }
+  async function send(bye) {
+    clearTimeout(sendT); if (!navigator.onLine) return;
+    const due = Object.keys(st.at).filter(id => st.sent[id] !== st.at[id]).slice(0, bye ? 20 : 100); if (!due.length) return;
+    const rows = due.map(id => { const x = snap(id); return [id, st.at[id], x.h ? 1e9 : x.p || x.s || 0, JSON.stringify(x)]; });
+    try { await call(JSON.stringify(rows), bye); rows.forEach(r => { st.sent[r[0]] = r[1]; }); keep(); if (due.length === 100) send(); } catch (e) { sendT = setTimeout(send, 30000); }
+  }
+  function take(id, x) {   // the other device's place becomes this one's
+    const set = (o, k, v) => { if (v == null) delete o[k]; else o[k] = v; };
+    set(P, id, x.p); set(P, 'S:' + id, x.s);
+    if (x.g) SG[id] = Object.assign({ m: {}, o: {}, s: {}, b: {} }, JSON.parse(JSON.stringify(x.g)), { k: +x.g.k || 0 }); else delete SG[id];
+    set(sumMode, id, x.m == null ? null : /^\d+$/.test(x.m) ? +x.m : x.m);
+    if (x.h) H.add(id); else H.delete(id);
+    if (isBook({ id }) && x.p && !x.h) { BK = { id, t: Math.round(x.p), at: Date.now() }; ls.set('pp-book', BK); }
+  }
+  // floor: for the item just started, the stamp from before it was started (so the first seconds here don't win).
+  function pull(floor) {
+    if (busy) return busy;
+    busy = (async () => {
+      try {
+        look();
+        const r = await call(); lastPull = Date.now(); let n = 0, here = false;
+        for (const [id, at, t, d] of r.rows) {
+          const mine = floor && id === floor.id ? floor.at : st.at[id] || 0, c = id === cur();
+          if (at < mine || (at === mine && (at !== START || t <= (H.has(id) ? 1e9 : P[id] || P['S:' + id] || 0)))) continue;
+          if (c && playing() && !(floor && id === floor.id)) continue;   // playing here right now: this place is the newer one
+          let x; try { x = JSON.parse(d); } catch (e) { continue; }
+          const same = near(snap(id), x); take(id, x); st.at[id] = st.sent[id] = at; known[id] = snap(id); n++;
+          if (c && !same) { here = true; touched.delete(id); }
+        }
+        st.n = r.n; keep();
+        if (n) { ls.set('pp-posmap', P); ls.set('pp-seg', SG); ls.set('pp-sum', sumMode); ls.set('pp-heard', [...H].slice(-400)); mark(); }
+        if (here) { const id = cur(), go = playing(); load(i, go); known[id] = snap(id); if (go) touched.add(id); }
+      } catch (e) {}
+      busy = null;
+    })();
+    return busy;
+  }
+  // Places from before this was added have no time: they count as the oldest, and the furthest one wins.
+  ids().forEach(id => { const x = known[id] = snap(id); if (Object.keys(x).length && !st.at[id]) st.at[id] = START; }); keep();
+  let started = 0;
+  // Caught on the document: the player can swap its audio element for a fresh one while it runs.
+  const on = (ev, f) => document.addEventListener(ev, e => { if (e.target === au) f(e); }, true);
+  on('play', () => { const id = cur(); if (chiming || !ok(id)) return; if (Date.now() - lastPull > 4000 && Date.now() - started > 4000) { started = Date.now(); pull({ id, at: st.at[id] || 0 }); } });
+  on('playing', () => { if (!chiming) touched.add(cur()); });
+  document.addEventListener('pointerup', e => { if (e.target.closest && !e.target.closest('#ltbar')) { touched.add(cur()); setTimeout(look, 400); } }, true);
+  document.addEventListener('keyup', () => { touched.add(cur()); setTimeout(look, 400); }, true);
+  on('pause', () => setTimeout(() => { try { if (!chiming) savePos(); } catch (e) {} look(); send(); }, 50));
+  const bye = () => { try { if (touched.has(cur())) savePos(); } catch (e) {} look(); send(true); };
+  addEventListener('pagehide', bye);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) bye(); else pull(); });
+  addEventListener('focus', () => { if (Date.now() - lastPull > 5000) pull(); });
+  addEventListener('online', () => { pull().then(() => send()); });
+  setInterval(() => { if (!document.hidden || !au.paused) look(); }, 5000);
+  setInterval(() => { if (!document.hidden) pull(); }, 20000);
+  setTimeout(() => pull().then(() => send()), 0);
+  return { pull, look, send };
+})();
+// Before the queue starts something: the newest places first, but never a long wait.
+window.ltPlaces = () => Promise.race([plc.pull(), new Promise(r => setTimeout(r, 1500))]);
