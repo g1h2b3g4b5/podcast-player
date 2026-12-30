@@ -631,7 +631,15 @@ function fnLabel(){ const q = Q[i]; $('fn').textContent = inSeg && q && q.sg && 
 // Dec 20, 2026 (Ryan): ⏮ on the first item of a section you moved to goes back to the item you came from (savePos in
 // switchTo keeps the audiobook's place, so coming back to it picks up where you were).
 $('prev').onclick = () => { const pk = prevIdx(i); if (pk >= 0) { load(pk, true); return; } const bk = ls.get('pp-back', null); if (bk && bk.key && PL && PL.cur !== bk.key && Array.isArray(PL.secs) && PL.secs.some(x => x[0] === bk.key)) { switchTo(bk.key, bk.id); return; } const q = Q[i]; if (isBook(q)) { $('st').textContent = 'This is the first part in this list, so ⏮ does nothing here. To go back a whole part, use Back one part in the queue.'; return; } if (q && SG[q.id]) { delete SG[q.id]; saveSeg(); } if (q && sumOf(q)) { sumMode[q.id] = 0; ls.set('pp-sum', sumMode); } load(i, true, 0); };  // on the first item, start it over
-$('next').onclick = () => { const nk = nextIdx(i); if (nk >= 0) { load(nk, true); return; } if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.'; };
+// Dec 30, 2026 (Ryan): ⏭ beeps like Finished does, so you can hear that a new item is starting. A second press while the
+// beep still sounds goes one further (the item being skipped to is not loaded yet).
+let skipTo = -1, skipJob = null;
+$('next').onclick = () => {
+  const pending = skipJob && skipJob === chimeJob && skipTo > i, nk = nextIdx(pending ? skipTo : i);
+  if (nk >= 0) { if (!pending) try { savePos(); } catch (e) {} skipTo = nk; chimeThen(Q[nk], () => { skipJob = null; load(nk, true); window.scrollTo(0, 0); }); skipJob = chimeJob; return; }
+  if (pending) return;
+  if (!nextSection()) $('st').textContent = 'Nothing after this in your Playlist.';
+};
 $('back').onclick = () => inSeg ? (segV === 's' ? sk(-10) : segSk(-30)) : inSum ? jumpPara(-1) : inSA ? jumpSA(-1) : sk(-skipSmall()); $('b150').onclick = () => inSeg ? segJump(-1) : inSum ? jumpPara(-3) : sk(-skipBig()); $('fwd').onclick = () => inSeg ? (segV === 's' ? sk(10) : segSk(30)) : inSum ? jumpPara(1) : inSA ? jumpSA(1) : sk(skipSmall()); $('f150').onclick = () => inSeg ? segJump(1) : inSum ? jumpPara(3) : sk(skipBig());
 $('seek').oninput = e => { if (inSum) { scrubbing = true; scrubTo(+e.target.value, false); return; } seekTo((inSeg ? segBase() : 0) + +e.target.value); };
 $('seek').onchange = e => { if (inSum) { scrubbing = false; scrubTo(+e.target.value, true); } };
