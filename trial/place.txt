@@ -27,7 +27,7 @@ const plc = (() => {
       const first = !known[id]; known[id] = x; if (first) continue;
       st.at[id] = Date.now(); n++;
     }
-    if (n) { keep(); clearTimeout(sendT); sendT = setTimeout(send, au.paused ? 300 : 12000); }
+    if (n) { keep(); if (au.paused) { clearTimeout(sendT); sendT = setTimeout(send, 300); } else if (!sendT) sendT = setTimeout(send, 12000); }   // while playing: every 12 s (a timer set again at each look never ran)
   }
   async function call(body, bye) {
     const r = await fetch('/api/places' + (body ? '' : '?since=' + st.n), body ? { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body, keepalive: !!bye } : { redirect: 'manual', cache: 'no-store' });
@@ -35,7 +35,7 @@ const plc = (() => {
     return r.json();
   }
   async function send(bye) {
-    clearTimeout(sendT); if (!navigator.onLine) return;
+    clearTimeout(sendT); sendT = null; if (!navigator.onLine) return;
     const due = Object.keys(st.at).filter(id => st.sent[id] !== st.at[id]).slice(0, bye ? 20 : 100); if (!due.length) return;
     const rows = due.map(id => { const x = snap(id); return [id, st.at[id], x.h ? 1e9 : x.p || x.s || 0, JSON.stringify(x)]; });
     try { await call(JSON.stringify(rows), bye); rows.forEach(r => { st.sent[r[0]] = r[1]; }); keep(); if (due.length === 100) send(); } catch (e) { sendT = setTimeout(send, 30000); }

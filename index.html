@@ -510,6 +510,7 @@ function showPlaying(on){ $('play').textContent = on ? '❚❚' : '▶'; if ('me
 function load(k, go, t){
   chimeCancel(); waitId = null;   // picking an item by hand during the chime: the chime's own move to the next item is dropped
   i = k; const q = Q[i]; if (!q) return;
+  au.loop = false;   // Dec 30, 2026: the focus beat's repeat stayed on for a summary or sectioned episode played after it, which then repeated forever
   stopSum(); try { picHide(); } catch (e) {} inSA = false; inSeg = false; fxWait = null; $('segbox').hidden = true; $('sgt').hidden = true; $('segl').hidden = true; $('drive').classList.remove('seg'); $('seek').min = 0;
   if (isSeg(q)) { loadSeg(q, go); return; }
   if (sumItem(q) && q.sa && SAB[q.sa] && !saBad.has(q.sa)) { loadSA(q, go, t); return; }
@@ -820,7 +821,7 @@ function chimeThen(q, fn){
   try { clearTimeout(kickTimer); clearTimeout(retryTimer); if (!au.paused) au.pause(); } catch (e) {}   // the item being left goes quiet first
   if (chimeInside(q)) { gap(800); return; }   // its own chime comes 0.4 s into the recording: a short gap before it
   tm = setTimeout(go, 4500);   // never wait on the chime: if it cannot play, move on anyway
-  try { chiming = true; au.src = CHIME; au.playbackRate = 1; const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!done) gap(900); }); } catch (e) { gap(900); }
+  try { chiming = true; au.loop = false; au.src = CHIME; au.playbackRate = 1; const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!done) gap(900); }); } catch (e) { gap(900); }
 }
 // ---- Saved summaries (Dec 20, 2026, Ryan: "If it hasn't downloaded yet, don't show it in the playlist at all"; he does
 // not want the phone's voice reading summaries). Every unheard summary's recording in the list is saved on the phone
